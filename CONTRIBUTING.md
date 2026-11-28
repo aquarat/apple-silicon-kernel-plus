@@ -4,6 +4,20 @@ Changes come as pull requests against `main`; the steps, versions and
 commit rules are in [docs/release-process.md](docs/release-process.md) and
 [docs/maintainer-guide.md](docs/maintainer-guide.md).
 
+## Contributions, AI-assisted ones included
+
+Contributions are welcome: bug reports, results from other machines, and pull
+requests. Work done with AI coding assistants or agents is welcome too; most
+of this repository was written that way. Please review and test what you
+submit, say in the pull request what you tested it on, and mention the AI tool
+if you used one. Kernel patches carry an `Assisted-by:` tag
+(`Documentation/process/coding-assistants.rst`) when an AI tool helped.
+
+Asahi Linux does not accept generative-AI material in contributions, because
+of its clean-room reverse-engineering requirements
+([policy](https://asahilinux.org/llm-policy/)). If you contribute to Asahi,
+read that policy before you read the code here.
+
 ## Every patch comes with a document
 
 A pull request that adds a patch (kernel, AVD, Mesa or any other package),

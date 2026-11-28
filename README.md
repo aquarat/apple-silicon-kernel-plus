@@ -323,7 +323,8 @@ COPR builds the same SRPMs through `.copr/Makefile`. Maintainer guide:
 Every patch and patched package has a document in [docs/](docs/README.md):
 what it does, why, how it was tested and its provenance. The index maps
 each patch file to its document. New patches come with one
-([CONTRIBUTING.md](CONTRIBUTING.md)). Measured results:
+([CONTRIBUTING.md](CONTRIBUTING.md)). Contributions are welcome, including
+AI-assisted ones (also in CONTRIBUTING.md). Measured results:
 [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Credits
