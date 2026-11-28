@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| patches | `packages/kernel/patches/0010-dt-bindings-pci-Add-Apple-T600x-tunnelled-PCIe-contr.patch`, `0011-PCI-apple-Add-driver-for-the-T600x-tunnelled-PCIe-co.patch`, `0012-arm64-dts-apple-t600x-Add-tunnelled-PCIe-controllers.patch`, `0013-arm64-dts-apple-t600x-Enable-tunnelled-PCIe-on-j314-.patch` |
+| patches | `packages/kernel/patches/0010-dt-bindings-pci-Add-Apple-T600x-tunnelled-PCIe-contr.patch`, `0011-PCI-apple-Add-driver-for-the-T600x-tunnelled-PCIe-co.patch`, `0012-arm64-dts-apple-t600x-Add-tunnelled-PCIe-controllers.patch`, `0013-arm64-dts-apple-t600x-Enable-tunnelled-PCIe-on-j314-.patch`, `0014-arm64-dts-apple-t8103-Add-tunnelled-PCIe-controllers.patch`, `0015-arm64-dts-apple-t8103-j274-Enable-tunnelled-PCIe.patch` |
 | package files | `packages/apple-silicon-thunderbolt/60-apciec-nvme-apst.rules` (package `apple-silicon-thunderbolt`) |
 | config | `CONFIG_PCIE_APPLE_APCIEC=m` (`packages/kernel/configs/plus-aarch64.config`) |
-| pull requests | none of their own: added in commits `aaa12fa` and `5f95446` (7.2.11, before the PR history); carried to 7.3.1 in #9 and rebased to 7.3.4 in #21 |
-| upstream source | [aquarat/apple-silicon-thunderbolt-linux](https://github.com/aquarat/apple-silicon-thunderbolt-linux) `patches/` (commit `dfbc506`); its README has the full test record |
+| pull requests | none of their own: added in commits `aaa12fa` and `5f95446` (7.2.11, before the PR history); carried to 7.3.1 in #9 and rebased to 7.3.4 in #21; 0014-0015 (T8103) added in 7.3.4 `plus6` |
+| upstream source | [aquarat/apple-silicon-thunderbolt-linux](https://github.com/aquarat/apple-silicon-thunderbolt-linux) `patches/` (commit `aec9615`; the T8103 nodes were contributed in its PR #2); its README has the full test record |
 
 ## What it does
 
@@ -24,6 +24,16 @@
 - 0013: enables them on the 14"/16" MacBook Pro (ports 0-2) and Mac Studio
   (ports 0-3) boards and adds the `usb4_N_pcie` aliases the bootloader uses
   to fill in the tunables.
+- 0014: APCIEC and DART nodes for USB4 ports 0-1 of the T8103 (M1),
+  disabled. Same register layout at the same offsets from each port's ATC
+  base, driven through the fallback compatible
+  `"apple,t8103-apciec", "apple,t6000-apciec"`. The DART is an
+  `apple,t8103-usb4-dart` (T8020-type, 64 streams); the windows are smaller
+  (6 GiB per port) and differ between the two ports; the last 1 MiB of port
+  0's 32-bit prefetchable window is left out to keep BARs off the MSI
+  doorbell; AIC specifiers have three cells.
+- 0015: enables both ports on j274 (M1 Mac mini) with their `usb4_N_pcie`
+  aliases. The other T8103 boards have no board part (untested).
 - The udev rule turns NVMe APST off for drives behind an APCIEC root port
   only.
 
@@ -86,6 +96,14 @@ SM961, asahi-wip 7.2.11:
 
 Graphs are in the upstream repository's `docs/results/`.
 
+On an M1 Mac mini (j274), port 1, Fedora Asahi Remix 44's 7.3.4-401.asahi
+kernel with the driver built out of tree and a device tree equivalent to
+0014-0015, m1n1 1.9.9, a Thunderbolt 3 10GbE adapter (JHL7440, AQC113):
+link up on the first attempt, iperf3 9.4 Gbit/s in both directions (one
+and four streams, about 44 GB, one TCP retransmit), back after two reboots
+(upstream repository's PR #2). 0014-0015 themselves pass `dtbs_check`
+against the binding but have not been booted in this project's kernel.
+
 ## Limitations and open items
 
 - Known issue: the USB4 link can drop under heavy load within about 20 s of
@@ -97,16 +115,19 @@ Graphs are in the upstream repository's `docs/results/`.
   it); all functions behind one port share one DART stream; MSI/MSI-X only,
   no INTx.
 - Not tested: ports 0-2, other enclosures, M1 Pro (t6000), M1 Ultra (t6002),
-  MacBook Pros; the second die of the M1 Ultra is not described.
+  MacBook Pros; the second die of the M1 Ultra is not described. On the
+  T8103: port 0, hot replug, NVMe, long soaks, boards other than j274
+  (MacBook Air/Pro, iMac: no board part).
 - NVMe over APCIEC on 7.3.1 is still to be run on hardware
   ([consolidation-plan.md](consolidation-plan.md)).
 
 ## Hardware
 
 T600x: M1 Pro (t6000), M1 Max (t6001), M1 Ultra (t6002, die 0 only), on
-j314/j316 (MacBook Pro) and j375 (Mac Studio) boards. Needs m1n1 1.6.1 or
-later (it fills the tunables) and the Asahi USB4 series. Tested on t6001
-only.
+j314/j316 (MacBook Pro) and j375 (Mac Studio) boards; T8103 (M1) on j274
+(Mac mini). Needs m1n1 1.6.1 or later (it fills the tunables; the T8103
+test used 1.9.9) and the Asahi USB4 series. Tested on t6001 and t8103
+j274.
 
 ## Upstream status and provenance
 
@@ -115,7 +136,9 @@ Not submitted upstream; maintained in upstream form (`git format-patch`,
 work: driver `GPL-2.0-only`, binding `GPL-2.0-only OR BSD-2-Clause`, DTS
 `GPL-2.0+ OR MIT`. The port programming follows `pcie-apple.c`; the
 per-device register tunables are copied into the device tree by m1n1 at
-boot, and neither the driver nor the DTS contains tunable values.
+boot, and neither the driver nor the DTS contains tunable values. The
+T8103 node values (addresses, interrupts, windows) were read from an M1 Mac
+mini's Apple device tree by the contributor.
 LICENSING.md does not list this driver among the reverse-engineered parts,
 and this repository does not record further detail of how the tunnel
 register behaviour and node values were established beyond the above and
