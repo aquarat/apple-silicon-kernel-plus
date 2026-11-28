@@ -85,23 +85,27 @@ still behaves as before for every access it does not decode. The
 `qemu-vmapple-kvm-nisv` package, which used to turn it on, is retired
 (packages/qemu-vmapple/README.md).
 
-### Tunnelled PCIe over Thunderbolt (APCIEC), patches 0010-0013
+### Tunnelled PCIe over Thunderbolt (APCIEC), patches 0010-0015
 
 The Asahi tree has the Thunderbolt/USB4 host router driver
 (`thunderbolt_apple`, `reset-apple-cio`) but no driver for the PCIe
-controllers that carry PCIe tunnels (APCIEC). Patches 0010-0013 add it, from
+controllers that carry PCIe tunnels (APCIEC). Patches 0010-0015 add it, from
 [aquarat/apple-silicon-thunderbolt-linux](https://github.com/aquarat/apple-silicon-thunderbolt-linux)
-(`patches/`, commit dfbc506):
+(`patches/`, commit aec9615):
 
-- 0010: DT binding `apple,t6000-apciec`;
+- 0010: DT binding `apple,t6000-apciec` (T8103 nodes use
+  `"apple,t8103-apciec", "apple,t6000-apciec"`);
 - 0011: the `pcie-apple-apciec` driver (`CONFIG_PCIE_APPLE_APCIEC=m`, in
   `configs/plus-aarch64.config`);
 - 0012: the APCIEC and DART nodes for t600x die 0, USB4 ports 0-3;
 - 0013: enables them on j375 (Mac Studio, ports 0-3) and j314/j316
-  (MacBook Pro, ports 0-2) and adds the `usb4_N_pcie` aliases m1n1 fills.
+  (MacBook Pro, ports 0-2) and adds the `usb4_N_pcie` aliases m1n1 fills;
+- 0014: the APCIEC and DART nodes for the T8103 (M1), USB4 ports 0-1;
+- 0015: enables them on j274 (M1 Mac mini, ports 0-1).
 
 With them, NVMe drives in USB4/Thunderbolt enclosures work (tested: Mac
-Studio M1 Max, ASM2464PD enclosure). Install `apple-silicon-thunderbolt` for
+Studio M1 Max, ASM2464PD enclosure; M1 Mac mini, a Thunderbolt 3 10GbE
+adapter). Install `apple-silicon-thunderbolt` for
 the NVMe APST rule those drives need. To update them, copy the series from
 that repository (its `scripts/make-patches.sh` regenerates it for a new
 base) and bump the release as `Kernel release naming` says. Known issues and

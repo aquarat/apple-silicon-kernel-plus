@@ -29,7 +29,8 @@ would first unbind the DART (a consumer of its clock), whose device links
 unbind the PCI functions parents first, and a bridge losing its driver stops
 forwarding DMA for the functions below it.
 
-Tested on a Mac Studio (M1 Max) with an ASM2464PD NVMe enclosure.
+Tested on a Mac Studio (M1 Max) with an ASM2464PD NVMe enclosure, and on
+an M1 Mac mini with a Thunderbolt 3 10GbE adapter.
 
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>

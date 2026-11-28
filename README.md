@@ -68,7 +68,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 | area | patches | what | document |
 |---|---|---|---|
 | Thunderbolt/USB4 | (Asahi tree) | the host driver, built as modules; USB3 tunnels and XDomain; no DisplayPort tunnels | [packages/kernel](packages/kernel/README.md#thunderbolt-in-this-kernel) |
-| NVMe in Thunderbolt enclosures | 0010-0013 | `pcie-apple-apciec`: PCIe tunnels on M1 Pro/Max/Ultra | [thunderbolt-pcie-apciec.md](docs/thunderbolt-pcie-apciec.md) |
+| NVMe in Thunderbolt enclosures | 0010-0015 | `pcie-apple-apciec`: PCIe tunnels on M1 Pro/Max/Ultra and the M1 Mac mini | [thunderbolt-pcie-apciec.md](docs/thunderbolt-pcie-apciec.md) |
 | Thunderbolt networking | 0020-0027 | flow control, coherent DMA, a lost wakeup, an Rx page pool, per-machine UIDs, forwarding TSO packets across a bridge, TSO with a lowered MSS: about 3 to 21 Gb/s | [thunderbolt-net.md](docs/thunderbolt-net.md), [thunderbolt-net-tso-forwarding.md](docs/thunderbolt-net-tso-forwarding.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
 | power management (PMP) | 0030-0037 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md) |
@@ -180,7 +180,7 @@ As the sources state; "tested" means on at least one machine of that SoC.
 
 | package | SoCs |
 |---|---|
-| kernel | what the Asahi tree supports (M1 and M2 families). Thunderbolt/USB4: described by the Asahi device trees for t8103, t8112 and t600x; Thunderbolt networking tested Mac-to-Mac between t6001, t8103, t8112 and t6002, including a Mac bridging its 10GbE port and Thunderbolt ports for other Macs; PCIe tunnels on t600x with `pcie-apple-apciec` (tested on t6001, Mac Studio port 3, NVMe enclosure; known issues in [apple-silicon-thunderbolt-linux](https://github.com/aquarat/apple-silicon-thunderbolt-linux#status-and-known-issues)). The KVM PAuth patch acts only on M1 and M2 CPUs under VHE on bare metal; macOS guests tested on t6001 and t6002. PMP patches: t6000 and t6001 ([above](#power-management-pmp)) |
+| kernel | what the Asahi tree supports (M1 and M2 families). Thunderbolt/USB4: described by the Asahi device trees for t8103, t8112 and t600x; Thunderbolt networking tested Mac-to-Mac between t6001, t8103, t8112 and t6002, including a Mac bridging its 10GbE port and Thunderbolt ports for other Macs; PCIe tunnels on t600x and the t8103 Mac mini with `pcie-apple-apciec` (tested on t6001, Mac Studio port 3, NVMe enclosure, and on t8103 j274, port 1, a 10GbE adapter; known issues in [apple-silicon-thunderbolt-linux](https://github.com/aquarat/apple-silicon-thunderbolt-linux#status-and-known-issues)). The KVM PAuth patch acts only on M1 and M2 CPUs under VHE on bare metal; macOS guests tested on t6001 and t6002. PMP patches: t6000 and t6001 ([above](#power-management-pmp)) |
 | dkms-apple-avd | M1 family (t8103, t6000, t6001, t6002); t8112: H.264 works, HEVC times out (open) |
 | apple-ave | t6000, t8103 (H.264 without B frames), t8112; t6001 and t6002 after enabling them. All with the macOS 13.5 system firmware ([details](packages/apple-ave/README.md#supported-socs)) |
 | mesa-honeykrisp-plus | M1 and M2 GPUs, as Mesa's Asahi driver |

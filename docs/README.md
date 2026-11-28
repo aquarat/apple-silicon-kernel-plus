@@ -36,6 +36,8 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0011-PCI-apple-Add-driver-for-the-T600x-tunnelled-PCIe-co.patch` | APCIEC: driver | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
 | `0012-arm64-dts-apple-t600x-Add-tunnelled-PCIe-controllers.patch` | APCIEC: SoC nodes | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
 | `0013-arm64-dts-apple-t600x-Enable-tunnelled-PCIe-on-j314-.patch` | APCIEC: board nodes | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
+| `0014-arm64-dts-apple-t8103-Add-tunnelled-PCIe-controllers.patch` | APCIEC: T8103 (M1) SoC nodes | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
+| `0015-arm64-dts-apple-t8103-j274-Enable-tunnelled-PCIe.patch` | APCIEC: M1 Mac mini board nodes | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
 | `0020-thunderbolt-apple-Enable-E2E-flow-control-on-Tx-ring.patch` | thunderbolt-net: Tx E2E flag | [thunderbolt-net.md](thunderbolt-net.md) |
 | `0021-net-thunderbolt-Enable-E2E-flow-control-on-the-Tx-ri.patch` | thunderbolt-net: Tx E2E | [thunderbolt-net.md](thunderbolt-net.md) |
 | `0022-arm64-dts-apple-t600x-Mark-the-USB4-NHIs-as-DMA-cohe.patch` | thunderbolt-net: coherent NHIs | [thunderbolt-net.md](thunderbolt-net.md) |
