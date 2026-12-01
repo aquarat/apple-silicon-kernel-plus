@@ -22,7 +22,7 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.4 `plus5`; what the rebase from 7.3.1
+The current patch set is that of 7.3.4 `plus7`; what the rebase from 7.3.1
 changed (pins, release ordering, the dropped 0003, configs, tests) is in
 [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md).
 
@@ -54,6 +54,7 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0035-dt-bindings-power-apple-Add-the-PMP-power-state-repo.patch` | PMP: report-node binding | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0036-pmdomain-apple-pmp-report-Report-a-block-only-while-.patch` | PMP: report a block while its driver is bound | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0037-arm64-dts-apple-t600x-Report-the-GPU-to-the-PMP-whil.patch` | PMP: report the GPU (t6000/t6001) | [pmp-gpu-report.md](pmp-gpu-report.md) |
+| `0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` | btrfs: fs-verity verifies only the range read (mainline backport) | [btrfs-fsverity-partial-folio.md](btrfs-fsverity-partial-folio.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)

@@ -60,7 +60,7 @@ step.
 
 ## The kernel
 
-`7.3.4-900.asahiwip.plus5`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.4-900.asahiwip.plus7`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
 built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 (Linux 7.3.4), plus:
@@ -72,6 +72,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 | Thunderbolt networking | 0020-0027 | flow control, coherent DMA, a lost wakeup, an Rx page pool, per-machine UIDs, forwarding TSO packets across a bridge, TSO with a lowered MSS: about 3 to 21 Gb/s | [thunderbolt-net.md](docs/thunderbolt-net.md), [thunderbolt-net-tso-forwarding.md](docs/thunderbolt-net-tso-forwarding.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
 | power management (PMP) | 0030-0037 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md) |
+| btrfs fs-verity | 0040 | backport of mainline `254e15591ee4`: btrfs verified a whole folio when only part of it had been read, so with 4K blocks in 16K pages every fs-verity file (containerd's image blobs, for one) logged false `FILE CORRUPTED` errors; reads were not affected | [btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md) |
 | config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree) and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
 
 The AQC113 10GbE fix of earlier releases (0003) is no longer carried: the
@@ -192,8 +193,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.4-900.asahiwip.plus5.fc44` (`uname -r`:
-`7.3.4-900.asahiwip.plus5.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.4-900.asahiwip.plus7.fc44` (`uname -r`:
+`7.3.4-900.asahiwip.plus7.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history
