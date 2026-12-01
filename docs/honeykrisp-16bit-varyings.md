@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| patches | `packages/mesa-honeykrisp-plus/patches/0001-asahi-widen-16-bit-varyings-before-st_vary.patch`, `0002-asahi-narrow-16-bit-flat-fragment-inputs.patch` |
+| commits | github.com/aquarat/mesa branch `reims-guest` (and `reims-hk-roa`): `a447769dd4e` (was patch 0001), `dc23e123ec8` (was patch 0002); until 26.2.4-2 they were `packages/mesa-honeykrisp-plus/patches/0001-asahi-widen-16-bit-varyings-before-st_vary.patch` and `0002-asahi-narrow-16-bit-flat-fragment-inputs.patch` |
 | package | `mesa-honeykrisp-plus` ([packages/mesa-honeykrisp-plus](../packages/mesa-honeykrisp-plus/README.md)) |
 | pull requests | none: the package and both patches were added in commits `3a008e9` and `58fe1b4` (2026-10-10/11), before the PR history |
 
@@ -46,9 +46,11 @@ QEMU), and with it the guest's GPU.
   `/usr/lib64/apple-silicon-kernel-plus/mesa/` with its ICD file outside
   `/usr/share/vulkan/icd.d`, used only through `VK_DRIVER_FILES` (the
   `honeykrisp-plus` wrapper), so the system Mesa stays the driver of every
-  other program. The Mesa version follows Fedora's (`26.2.4` for Fedora 44)
-  so the kernel interface and system libraries match; the build is
-  Vulkan-only, no window systems.
+  other program. Until 26.2.4-2 the Mesa version followed Fedora's
+  (`26.2.4` for Fedora 44); since 2026-12-01 the package builds the fork's
+  `reims-hk-roa` branch, where these are commits
+  ([package README](../packages/mesa-honeykrisp-plus/README.md)). The build
+  is Vulkan-only, no window systems.
 
 ## Testing
 
@@ -61,8 +63,9 @@ guest. No separate test suite results are recorded in this repository.
 
 - No recorded test beyond production use (for example a Mesa CTS run or a
   shader-level reproducer in the repository).
-- The top-level README still lists 0002 as "in validation", while the
-  package README says it is in use; one of them should be updated.
+- The top-level README listed 0002 as "in validation" while the package
+  README said it was in use; the README now describes the package by what it
+  carries.
 
 ## Hardware
 

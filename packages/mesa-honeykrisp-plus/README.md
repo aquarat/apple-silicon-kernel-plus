@@ -20,26 +20,43 @@ environment of `reims-vgpu-backend`, the process that runs the GPU
 (`honeykrisp-plus reims-vgpu-backend --socket ...`; see
 [packages/qemu-vmapple](../qemu-vmapple/README.md)).
 
-## Patches
+## What it carries
 
-| patch | status |
+Since 26.3.0~devel^20261201gitf086df2 the package is built from a branch of
+the project's Mesa fork, not from Fedora's tarball with patch files:
+github.com/aquarat/mesa `reims-hk-roa` at `mesa_commit` in the spec
+(`make-srpm.sh` checks the commit's tree and `VERSION`).
+
+| part | what |
 |---|---|
-| 0001 asahi: widen 16-bit varyings before st_vary | in use with macOS guests |
-| 0002 asahi: narrow 16-bit flat fragment inputs from their 32-bit coefficients | in use with macOS guests (needed since the Reims rendering fixes) |
+| base | the fork's `coopmat` branch at `20e478a1ab11`: Mesa main `063a4640270b` (26.3.0-devel) plus this project's Honeykrisp series, among it `VK_EXT_fragment_shader_interlock` at sample granularity, which the macOS login window's compositor pass needs (the series is described in [docs/mesa-coopmat.md](../../docs/mesa-coopmat.md)) |
+| `a447769dd4e`, `dc23e123ec8` | asahi: widen 16-bit varyings before `st_vary`; narrow 16-bit flat fragment inputs (patches 0001 and 0002 before): [docs/honeykrisp-16bit-varyings.md](../../docs/honeykrisp-16bit-varyings.md) |
+| `6ca65ab0c5a` | asahi: fail dma-buf imports instead of aborting (the guest repository's patch 0003): [docs/honeykrisp-dma-buf-import-failure.md](../../docs/honeykrisp-dma-buf-import-failure.md) |
+| `30a943fc91b`, `f086df291d1` | asahi/hk: colour rasterization-order attachment access, for Metal framebuffer fetch on multisampled targets: [docs/honeykrisp-ordered-attachment-access.md](../../docs/honeykrisp-ordered-attachment-access.md) |
 
-Both fix crashes in the shader compiler on 16-bit varyings, which shaders
-translated from Metal use. Without them, the compiler aborts the process
-that builds the pipeline (`reims-vgpu-backend`, and with it the guest's GPU).
+Branch `reims-guest` is the same without the ordered-access commits.
+
+`vulkaninfo` through the wrapper shows the two features Reims looks for:
+
+```sh
+honeykrisp-plus vulkaninfo | grep -E 'fragmentShaderSampleInterlock|rasterizationOrderColorAttachmentAccess'
+```
 
 ## Build
 
-- Mesa version: the one Fedora ships as `mesa-vulkan-drivers` for the
-  target release (26.2.4 for Fedora 44), so the kernel interface and system
-  libraries match. `sha256sums` pins the tarball.
 - Options: as `scripts/build-mesa-honeykrisp.sh` in
   [apple-macos-arm64-vm-guest](https://github.com/aquarat/apple-macos-arm64-vm-guest):
   Vulkan `asahi` only, no Gallium, no window systems (`-Dplatforms=`), LLVM
   on. Rendering is off-screen; there are no X11 or Wayland surfaces.
+- `PROVENANCE` in the prefix records the branch, commit and tree.
 
-When Fedora updates Mesa, update `Version` and `sha256sums` and rebuild
-(docs/maintainer-guide.md).
+## Version drift
+
+The version is Mesa's `VERSION` at the pinned commit (26.3.0-devel), not
+Fedora's `mesa-vulkan-drivers` (26.2.x for Fedora 44). The driver talks to
+the kernel through the Asahi UAPI, which Mesa main and the fleet kernels
+share; the build links the release's system libraries. To move it: rebase
+`reims-hk-roa` (and `reims-guest`) on a newer `coopmat` or Mesa main, test
+with macOS guests, then set `mesa_commit`, `mesa_tree`, `mesa_date`,
+`mesa_version`, `mesa_base` and `Version` in the spec, `Release: 1`, and a
+changelog entry (docs/maintainer-guide.md).

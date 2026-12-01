@@ -59,11 +59,12 @@ of response times.
 
 ## mesa-honeykrisp-plus
 
-- Tracks the Mesa version that Fedora ships for the target release, by hand,
-  after Fedora updates it. Until then the private copy keeps the previous
-  version, which keeps working as long as the kernel interface it uses does
-  not change.
-- Patches that upstream Mesa merges are dropped.
+- Tracks the `reims-hk-roa` branch of `aquarat/mesa` (the `coopmat` branch
+  plus the macOS-guest commits), by hand, pinned to a commit; not Fedora's
+  Mesa version (until 26.2.4-2 it was Fedora's tarball with patch files).
+- A move to a newer base rebases the branch and is tested with macOS guests
+  (login window and the iOS simulator) before the pin changes. Commits that
+  upstream Mesa merges are dropped in the rebase.
 
 ## mesa-coopmat
 

@@ -27,10 +27,10 @@ Linux or Fedora; report them here.
 | `apple-silicon-thunderbolt` | udev rules: NVMe power-state transitions (APST) off for drives in Thunderbolt enclosures (they drop the USB4 link otherwise), threaded NAPI with GRO off for Thunderbolt networking. [packages/apple-silicon-thunderbolt](packages/apple-silicon-thunderbolt) | experimental | yes, `1.1-1` |
 | `dkms-apple-avd` | The Asahi AVD video decoder driver with fixes for long-running streams, built by DKMS. [packages/apple-avd](packages/apple-avd) | stable | yes, `7.3.1.2-1` |
 | `apple-ave`, `dkms-apple-ave` | A V4L2 H.264/HEVC encoder driver for the AVE block, reverse engineered, and `apple-ave-fetch-firmware`, which makes its firmware files on your Mac from Apple's own image. No Apple firmware or Apple data included. [packages/apple-ave](packages/apple-ave) | **experimental** ([why](packages/apple-ave/README.md#status)) | yes, `0.99.6-3` |
-| `mesa-honeykrisp-plus` | Mesa's Asahi Vulkan driver (Honeykrisp) with two shader compiler fixes, installed beside the system Mesa and used only through `VK_DRIVER_FILES`. Patch 0002 is still being validated. [packages/mesa-honeykrisp-plus](packages/mesa-honeykrisp-plus) | stable (0002: in validation) | yes, `26.2.4-2` |
+| `mesa-honeykrisp-plus` | Mesa's Asahi Vulkan driver (Honeykrisp) for macOS guests' GPU, from the `reims-hk-roa` branch of [aquarat/mesa](https://github.com/aquarat/mesa): shader compiler fixes for Metal shaders, fragment shader interlock and rasterization-order attachment access. Installed beside the system Mesa and used only through `VK_DRIVER_FILES` ([macOS guest GPU](#the-macos-guest-gpu)). [packages/mesa-honeykrisp-plus](packages/mesa-honeykrisp-plus) | experimental (Mesa 26.3.0-devel branch since 2026-12-01) | yes, `26.2.4-2` |
 | `mesa-coopmat` | Mesa's Asahi Vulkan driver from the `coopmat-27` branch of [aquarat/mesa](https://github.com/aquarat/mesa) (Mesa main + `VK_KHR_cooperative_matrix`), pinned to one commit, for GPU compute through ggml (llama.cpp, stable-diffusion.cpp). Its own versioned directory, opt-in per process with `with-coopmat <command>`; the system Mesa stays the default. [packages/mesa-coopmat](packages/mesa-coopmat) | experimental (new package) | yes, `27.0.0~devel^20261119git5956a5b-1` |
 | `qemu-vmapple` | QEMU with the `vmapple` machine for macOS guests, installed beside Fedora's qemu. Its paravirtual GPU runs out of process (`apv-gpu-proxy` forwards it to `reims-vgpu-backend`). [packages/qemu-vmapple](packages/qemu-vmapple) | experimental (in production use since 2026-10-19) | yes, `11.1.50^20261110gitacde6ba-2` |
-| `reims-vgpu-backend` | Reims, the paravirtual GPU of macOS guests, as its own program: runs the guest's Metal work on the host's Vulkan driver (with `mesa-honeykrisp-plus`), for `qemu-vmapple`. [packages/reims-vgpu-backend](packages/reims-vgpu-backend) | experimental (in production use since 2026-10-19) | yes, `0.1.0^20261110git3db7ff2-2` |
+| `reims-vgpu-backend` | Reims, the paravirtual GPU of macOS guests, as its own program: runs the guest's Metal work on the host's Vulkan driver (with `mesa-honeykrisp-plus`), for `qemu-vmapple` ([macOS guest GPU](#the-macos-guest-gpu)). [packages/reims-vgpu-backend](packages/reims-vgpu-backend) | experimental (in production use since 2026-10-19) | yes, `0.1.0^20261110git3db7ff2-2` |
 | `apple-pmp-enable` | Opt-in: turns the PMP on for the validated M1 Pro/Max laptops by patching your board's device tree into m1n1's stage 2, through a self-reverting trial boot with a dead-man timer; refuses unvalidated boards and trees; installing it changes nothing. [packages/apple-pmp-enable](packages/apple-pmp-enable), [docs/pmp-enable.md](docs/pmp-enable.md) | **experimental** (new package) | yes, `1.0-1` |
 
 "In COPR" is the newest successful build for `fedora-44-aarch64` when this
@@ -275,6 +275,31 @@ On a stock kernel the file does not exist. To turn it off:
 /sys/module/kvm/parameters/emulate_nisv_ldst` until the next reboot. More
 in [docs/kvm-macos-guests.md](docs/kvm-macos-guests.md).
 
+## The macOS guest GPU
+
+A macOS guest's GPU is Apple's paravirtual GPU, served on the host by three
+packages that go together:
+
+| package | role | source |
+|---|---|---|
+| `qemu-vmapple` | QEMU with the `vmapple` machine; its `apv-gpu-proxy` device forwards the GPU to a separate process | [aquarat/qemu-reims-vgpu](https://github.com/aquarat/qemu-reims-vgpu) |
+| `reims-vgpu-backend` | Reims: decodes the guest's Metal command stream and runs it on Vulkan; metal2vulkan translates the guest's shaders (Metal AIR to SPIR-V) | [aquarat/reims-vgpu](https://github.com/aquarat/reims-vgpu) ([README.asahi.md](https://github.com/aquarat/reims-vgpu/blob/master/README.asahi.md): what renders, what is open), [aquarat/metal2vulkan](https://github.com/aquarat/metal2vulkan) (branch `asahi`) |
+| `mesa-honeykrisp-plus` | the Vulkan driver Reims must run on | [aquarat/mesa](https://github.com/aquarat/mesa) (branch `reims-hk-roa`) |
+
+Run the backend with this package's driver (`honeykrisp-plus
+reims-vgpu-backend --socket ...`), not the system Mesa: stock Honeykrisp
+aborts on 16-bit varyings in translated shaders, and lacks fragment shader
+interlock (the macOS login window's compositor pass) and rasterization-order
+attachment access (framebuffer fetch on multisampled targets). Without them
+Reims refuses those passes by name and they are missing on screen.
+
+With these, a macOS 26.4 guest draws a complete login window and an iOS
+26.4 simulator home screen. The guest side (building and running macOS
+guests, CI runners, the test harness) is
+[aquarat/apple-macos-arm64-vm-guest](https://github.com/aquarat/apple-macos-arm64-vm-guest);
+setting up a guest with these packages: [packages/qemu-vmapple](packages/qemu-vmapple/README.md)
+and [docs/kvm-macos-guests.md](docs/kvm-macos-guests.md).
+
 ## Firmware for the AVE encoder
 
 No Apple firmware, and no data taken from Apple's files, is in this
@@ -299,7 +324,7 @@ Short version ([docs/update-policy.md](docs/update-policy.md)):
 - **dkms-apple-avd:** rebased when this project's kernel moves to a new
   kernel series; until then DKMS skips the new series and the in-tree
   driver is used.
-- **mesa-honeykrisp-plus:** follows Fedora's Mesa version, by hand.
+- **mesa-honeykrisp-plus:** follows the `reims-hk-roa` branch of aquarat/mesa, by hand, after testing with macOS guests (see [docs/update-policy.md](docs/update-policy.md)).
 - **mesa-coopmat:** follows the `coopmat-27` branch of aquarat/mesa, by hand (see [docs/mesa-coopmat.md](docs/mesa-coopmat.md)).
 - **qemu-vmapple, reims-vgpu-backend, apple-ave:** follow their upstream
   repositories, by hand.

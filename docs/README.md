@@ -67,12 +67,16 @@ and in the document of the patch that needs them.
 | `apple-silicon-thunderbolt` | `61-thunderbolt-net-threaded.rules` | [thunderbolt-net.md](thunderbolt-net.md) |
 | `dkms-apple-avd` | `packages/apple-avd/patches/0001-0005` | [apple-avd-fixes.md](apple-avd-fixes.md) |
 | `apple-ave`, `dkms-apple-ave` | vendored driver and overlays, firmware tool, the PMP interconnect vote | [apple-ave.md](apple-ave.md) |
-| `mesa-honeykrisp-plus` | `packages/mesa-honeykrisp-plus/patches/0001-0002` | [honeykrisp-16bit-varyings.md](honeykrisp-16bit-varyings.md) |
+| `mesa-honeykrisp-plus` | a pinned Mesa branch, `reims-hk-roa` (no patch files): 16-bit varyings (were patches 0001-0002) | [honeykrisp-16bit-varyings.md](honeykrisp-16bit-varyings.md) |
+| `mesa-honeykrisp-plus` | `reims-hk-roa`: dma-buf import failure instead of abort | [honeykrisp-dma-buf-import-failure.md](honeykrisp-dma-buf-import-failure.md) |
+| `mesa-honeykrisp-plus` | `reims-hk-roa`: colour rasterization-order attachment access | [honeykrisp-ordered-attachment-access.md](honeykrisp-ordered-attachment-access.md) |
 | `mesa-coopmat` | a pinned Mesa branch (no patch files) | [mesa-coopmat.md](mesa-coopmat.md) |
 | `qemu-vmapple` | a pinned QEMU fork (no patch files) | [packages/qemu-vmapple/README.md](../packages/qemu-vmapple/README.md); KVM side: [kvm-macos-guests.md](kvm-macos-guests.md) |
 | `apple-pmp-enable` | `pmp-dtb` (the `APPLE_USE_PMP` device tree fixup), `apple-pmp-enable` (the trial boot), `validated.txt` | [pmp-enable.md](pmp-enable.md) |
 | `reims-vgpu-backend` | a pinned Reims fork (no patch files) | [packages/reims-vgpu-backend/README.md](../packages/reims-vgpu-backend/README.md) |
 
+`mesa-honeykrisp-plus`'s branch also carries the `coopmat` series
+([mesa-coopmat.md](mesa-coopmat.md)), including fragment shader interlock.
 `qemu-vmapple` and `reims-vgpu-backend` build forks whose changes are
 documented in those repositories; this repository carries only their
 packaging, explained in the package READMEs and in LICENSING.md.
