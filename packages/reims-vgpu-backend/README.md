@@ -13,7 +13,7 @@ only this process: QEMU stops the guest with the reason.
 | source | [aquarat/reims-vgpu](https://github.com/aquarat/reims-vgpu) at `reims_commit` (steelbrain-bot/reims-vgpu with the Asahi host changes), with [aquarat/metal2vulkan](https://github.com/aquarat/metal2vulkan) at the commit its `Cargo.lock` pins |
 | build | `cargo build --release -p reims-vgpu-backend` (default features), as `MODE=oop scripts/build-qemu.sh` in [apple-macos-arm64-vm-guest](https://github.com/aquarat/apple-macos-arm64-vm-guest) |
 | provides | `apv-gpu-proxy-backend = <protocol version>`, which `qemu-vmapple` recommends |
-| runtime | the Vulkan loader; `mesa-honeykrisp-plus` (recommended) as the driver |
+| runtime | the Vulkan loader; `spirv-tools` (metal2vulkan validates every shader with `spirv-val`); `mesa-honeykrisp-plus` (recommended) as the driver |
 
 It contains no QEMU code; the two programs share only the protocol header
 (MIT, in both trees).
@@ -36,7 +36,7 @@ Environment, as the production runners set it:
 
 | variable | |
 |---|---|
-| `VK_DRIVER_FILES` | the Vulkan driver: `mesa-honeykrisp-plus` (`honeykrisp-plus reims-vgpu-backend ...`). Stock Honeykrisp aborts on shaders macOS 26 guests use; llvmpipe draws the desktop but not the iOS simulator |
+| `VK_DRIVER_FILES` | the Vulkan driver: `mesa-honeykrisp-plus` (`honeykrisp-plus reims-vgpu-backend ...`). Stock Honeykrisp aborts on shaders macOS 26 guests use and lacks fragment shader interlock (the login window's compositor pass) and rasterization-order attachment access (framebuffer fetch on multisampled targets), which Reims then refuses by name; llvmpipe draws the desktop but not the iOS simulator |
 | `TMPDIR` | where Reims keeps its Vulkan pipeline cache and translation scratch directories: use a persistent one, `~/.cache/reims-vgpu`, or every host boot recompiles every pipeline |
 | `REIMS_VGPU_MAX_REFRESH_HZ` | the display's refresh-rate cap (default 60; 0 = the native 120); `--max-refresh-hz` |
 | `REIMS_VGPU_FRAME_PACING` | `on` also paces guest surfaces to that cap (default off: it costs UI-test time) |

@@ -28,8 +28,10 @@ above.
    `qemu-vmapple-kvm-nisv`, which used to turn it on, is retired: it is
    now an empty package (see below).
 3. For the GPU: `reims-vgpu-backend`, and a Vulkan driver that handles the
-   shaders it produces, i.e. `mesa-honeykrisp-plus`, selected with
-   `VK_DRIVER_FILES` in the backend's environment. Without the GPU
+   shaders it produces and has the features its passes need (fragment
+   shader interlock, rasterization-order attachment access), i.e.
+   `mesa-honeykrisp-plus`, selected with `VK_DRIVER_FILES` in the backend's
+   environment ([the macOS guest GPU](../../README.md#the-macos-guest-gpu)). Without the GPU
    (`gfx-device=none`) neither is needed.
 4. A macOS installation (restore image, AVPBooter, auxiliary storage). The
    VM tooling in apple-macos-arm64-vm-guest makes and runs those. This

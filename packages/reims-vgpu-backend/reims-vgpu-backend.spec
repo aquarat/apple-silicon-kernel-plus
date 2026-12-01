@@ -13,8 +13,8 @@
 # The SRPM carries every source (scripts/make-srpm.sh): Reims, and the Rust
 # crates from `cargo vendor` (the metal2vulkan git dependency included). The
 # build needs no network.
-%global reims_commit 3db7ff2600a75b3806dcce3d7080ba6b3a9cc23d
-%global reims_date   20261110
+%global reims_commit 036bd97fbee973a6678a74d421a0bf49f66dc266
+%global reims_date   20261201
 %global reims_short  %(c=%{reims_commit}; echo ${c:0:12})
 %global crate_version 0.1.0
 # apv-gpu-proxy protocol version (APV_PROXY_VERSION in the protocol header;
@@ -23,7 +23,7 @@
 
 Name:           reims-vgpu-backend
 Version:        %{crate_version}^%{reims_date}git%(c=%{reims_commit}; echo ${c:0:7})
-Release:        2%{?dist}
+Release:        1%{?dist}
 Summary:        Reims paravirtual GPU for macOS guests, as a separate process
 # Reims: LICENSE and README say LGPL-3.0-or-later, as does the backend
 # crate's Cargo.toml; the other Reims crates' Cargo.toml say
@@ -54,7 +54,14 @@ BuildRequires:  util-linux-core
 # The Vulkan loader is opened at run time (ash), so there is no automatic
 # dependency on it.
 Requires:       vulkan-loader
-Recommends:     mesa-honeykrisp-plus
+# metal2vulkan validates every translated shader with spirv-val, run as a
+# program (METAL2VULKAN_SPIRV_VAL names another one); without it every
+# pipeline fails and the guest's screen stays black.
+Requires:       spirv-tools
+# The login window needs fragment shader interlock and multisampled
+# framebuffer fetch needs rasterization-order attachment access: the
+# reims-hk-roa build of mesa-honeykrisp-plus has both.
+Recommends:     mesa-honeykrisp-plus >= 26.3.0~devel^20261201gitf086df2
 Provides:       apv-gpu-proxy-backend = %{apv_protocol}
 # The crates linked into the binary, from Cargo.lock (make-srpm.sh fills
 # these in from `cargo tree`).
@@ -70,7 +77,8 @@ only this process; QEMU stops the guest with the reason.
 Built from github.com/aquarat/reims-vgpu (commit %{reims_short}), which is
 steelbrain-bot/reims-vgpu with Asahi Linux host changes. Use it with
 mesa-honeykrisp-plus (VK_DRIVER_FILES): stock Honeykrisp aborts on shaders
-macOS 26 guests use.
+macOS 26 guests use, and lacks the fragment shader interlock and
+rasterization-order attachment access some of their passes need.
 
 %prep
 %setup -q -n reims-vgpu-%{reims_short} -a 1 -a 2
@@ -131,6 +139,18 @@ grep -q -- '--socket' usage.txt
 %{_libexecdir}/qemu-vmapple/reims-vgpu-backend
 
 %changelog
+* Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261201git036bd97-1
+- reims-vgpu 036bd97 (metal2vulkan b660c6b): a macOS 26.4 guest draws a
+  complete login window and an iOS 26.4 simulator home screen with correct
+  icons. Since 3db7ff2: sRGB compute and fragment storage, two-plane XR10
+  surfaces, raster order groups through fragment shader interlock, primitive
+  restart, Metal's natural struct layouts, served mip pyramids (the
+  simulator's blurred glass), multisampled framebuffer fetch on drivers with
+  rasterization-order attachment access, and the task-unmap (0x22) contract
+- Requires spirv-tools (metal2vulkan runs spirv-val on every shader);
+  recommends the mesa-honeykrisp-plus build with interlock and ordered
+  access
+
 * Tue Nov 17 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261110git3db7ff2-2
 - Source only, the binary is unchanged: the SRPM no longer carries Reims'
   README screenshots of macOS or its tests' shaders compiled with Apple's

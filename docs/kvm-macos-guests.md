@@ -88,7 +88,8 @@ images, runners) is in
 The paravirtual GPU runs out of process, as on the production runners:
 `reims-vgpu-backend` serves QEMU's `apv-gpu-proxy` device over a unix
 socket and the guest's shared-memfd RAM, and uses the Vulkan driver from
-`mesa-honeykrisp-plus`. With the VM tooling, set
+`mesa-honeykrisp-plus` (the system Mesa lacks what the guest's passes need:
+[README](../README.md#the-macos-guest-gpu)). With the VM tooling, set
 
 ```sh
 export QEMU_BIN=/usr/libexec/qemu-vmapple/qemu-system-aarch64        # vm-run.sh, launch-kvm.sh
