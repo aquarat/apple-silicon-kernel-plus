@@ -9,7 +9,7 @@ A release is a COPR build of one package from `main`.
 | kernel | the Linux version of the pinned Asahi commit (`7.2.11`) | `<N>.asahiwip.plus<M>` (`900.asahiwip.plus1`) | by hand in `packages/kernel/kernel-plus.conf`: `N` (`PKGRELEASE`) for a newer Asahi commit on the same Linux version, `M` (`BUILDID`) for our patches, configs or packaging only (README.md, Kernel release naming) |
 | apple-avd | `<kernel version>.<n>` (`7.2.11.1`) | `1`, `2`, ... | Version for a rebase or a new patch set; Release for packaging-only changes |
 | apple-ave | `0.99.<n>` | `1`, `2`, ... | Version for a new upstream commit; Release for packaging-only changes |
-| mesa-honeykrisp-plus | `<Mesa VERSION, - as ~>^<date>git<commit>` (`26.3.0~devel^20261201gitf086df2`); until 26.2.4-2 Fedora's Mesa version | `1`, `2`, ... | Version for a new `reims-hk-roa` commit; Release for packaging-only changes |
+| mesa-honeykrisp-plus | `<Mesa VERSION, - as ~>^<date>git<commit>` (`27.0.0~devel^20261201git574163f`); until 26.2.4-2 Fedora's Mesa version | `1`, `2`, ... | Version for a new `honeykrisp-plus` commit; Release for packaging-only changes |
 | mesa-coopmat | `<Mesa VERSION, - as ~>^<date>git<commit>` (`26.3.0~devel^20260906git71969e3`) | `1`, `2`, ... | Version for a new `coopmat` commit; Release for packaging-only changes |
 | qemu-vmapple | `<QEMU VERSION>^<date>git<QEMU commit>` (up to `^20261011git51c70eb`: the Reims commit) | `1`, `2`, ... | Version for a new QEMU commit; Release for packaging-only changes |
 | reims-vgpu-backend | `<crate version>^<date>git<Reims commit>` | `1`, `2`, ... | Version for a new Reims commit; Release for packaging-only changes |

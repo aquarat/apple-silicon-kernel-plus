@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| commit | github.com/aquarat/mesa branch `reims-guest`: `6ca65ab0c5a` (asahi: fail dma-buf imports instead of aborting); previously `patches/mesa/0003` of [aquarat/apple-macos-arm64-vm-guest](https://github.com/aquarat/apple-macos-arm64-vm-guest) (2026-11-15) |
-| package | `mesa-honeykrisp-plus`, from 26.3.0~devel^20261201gitf086df2 |
+| commit | github.com/aquarat/mesa branch `honeykrisp-plus`: `b5397fbf24b` (asahi: fail dma-buf imports instead of aborting; `6ca65ab0c5a` on `reims-guest` before); previously `patches/mesa/0003` of [aquarat/apple-macos-arm64-vm-guest](https://github.com/aquarat/apple-macos-arm64-vm-guest) (2026-11-15) |
+| package | `mesa-honeykrisp-plus`, from 26.3.0~devel^20261201gitf086df2 (now 27.0.0~devel^20261201git574163f) |
 | pull requests | the package switch in this repository (see the package changelog) |
 
 ## What it does

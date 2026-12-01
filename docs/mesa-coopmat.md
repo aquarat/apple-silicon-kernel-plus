@@ -6,6 +6,14 @@
 | source | [aquarat/mesa](https://github.com/aquarat/mesa) branch `coopmat-27`, pinned to `5956a5be4777` (tree `a617ac5972a6`) in the spec; no patch files in this repository |
 | pull requests | #1 (the package, pin `71969e3`), #16 (pin `20e478a1ab11`: three upstream AGX compiler fixes), #17 (GPU validation of that pin), #26 (pin `5956a5be4777`: the series rebased onto Mesa main 27.0.0-devel) |
 
+The fork's default branch `honeykrisp-plus` (`574163f607d1`, which
+`mesa-honeykrisp-plus` builds) is a superset of this package's source:
+`coopmat-27` `5956a5be4777` plus the macOS-guest commits and OpenCL/BO-cache
+work, one of which (`6da073a0d16`, partial unrolling of counted loops)
+changes the shared NIR/AGX compiler. Its dEQP-VK `cooperative_matrix` run
+matched a clean `coopmat-27` build case for case (540 pass, 0 fail). This
+package stays pinned to `coopmat-27` until a decision to move it.
+
 ## What it does
 
 Mesa's Asahi Vulkan driver (Honeykrisp) built from a Mesa main snapshot

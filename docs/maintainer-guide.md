@@ -217,23 +217,26 @@ loads everything Apple-derived at run time (upstream docs/100), and
 
 ## A Mesa change for macOS guests (mesa-honeykrisp-plus)
 
-The package builds github.com/aquarat/mesa branch `reims-hk-roa` at a pinned
-commit; there are no patch files (until 26.2.4-2 there were).
+The package builds github.com/aquarat/mesa branch `honeykrisp-plus` (the
+fork's default branch) at a pinned commit; there are no patch files (until
+26.2.4-2 there were).
 
-1. Commit the change on the branch (`reims-guest` holds the base without
-   the ordered-access commits; keep both current), with a document in
-   `docs/` and a row in `docs/README.md` (CONTRIBUTING.md).
+1. Commit the change on the branch, with a document in `docs/` and a row in
+   `docs/README.md` (CONTRIBUTING.md).
 2. Test it with macOS guests: the login window and the iOS simulator
    (aquarat/apple-macos-arm64-vm-guest), and Reims' GPU tests with
-   `VK_DRIVER_FILES` set to the build.
+   `VK_DRIVER_FILES` set to the build. The branch also carries the compute
+   series, so a change to shared compiler code also needs the compute checks
+   in [mesa-coopmat.md](mesa-coopmat.md) (dEQP `cooperative_matrix`,
+   ggml's `test-backend-ops`).
 3. In the spec: `mesa_commit`, `mesa_tree` (`git rev-parse <commit>^{tree}`),
    `mesa_date`, `mesa_version` (the commit's `VERSION`), `mesa_base` if the
    base moved, `Version`, `Release: 1`, changelog.
 4. `scripts/build-srpms.sh mesa-honeykrisp-plus`: `make-srpm.sh` refuses a
    commit whose tree or `VERSION` does not match.
 
-A newer Mesa base means rebasing the branch onto a newer `coopmat` (or Mesa
-main) and the same steps.
+A newer Mesa base means rebasing the branch onto a newer Mesa main with the
+compute series (as `coopmat-27` is) and the same steps.
 
 ## Bumping mesa-coopmat
 
