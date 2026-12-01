@@ -16,9 +16,10 @@
 #                  named in packages/kernel/kernel-plus.conf (sha256 checked)
 #   ASAHI_GIT      kernel only: fetch the Asahi commit from this git
 #                  repository (a local clone, say) instead of ASAHI_REPO
-#   MESA_COOPMAT_GIT  mesa-coopmat only: fetch its commit from this git
-#                  repository instead of github.com/aquarat/mesa (the tree
-#                  is checked against the spec either way)
+#   MESA_GIT       mesa-honeykrisp-plus and mesa-coopmat: fetch the pinned
+#                  commit from this git repository instead of
+#                  github.com/aquarat/mesa (the tree is checked against the
+#                  spec either way); MESA_COOPMAT_GIT, its old name, still works
 #   PREP_CHECK=1   kernel only: also run `rpmbuild -bp` (patches apply,
 #                  configs pass Fedora's checks?) before writing the SRPM;
 #                  needs the kernel's build tools, not its full BuildRequires
@@ -248,37 +249,12 @@ build_own() {
     finish "$spec"
 }
 
-# Upstream tarball(s) named in the spec, checked against packages/<pkg>/sha256sums.
-fetch_checked() {
-    local spec=$1 url f
-    while read -r url; do
-        f=$(basename "$url")
-        if [ ! -f "$CACHE_DIR/dl/$f" ]; then
-            mkdir -p "$CACHE_DIR/dl"
-            log "download $url"
-            curl -fsSL --retry 3 -o "$CACHE_DIR/dl/$f.part" "$url"
-            mv "$CACHE_DIR/dl/$f.part" "$CACHE_DIR/dl/$f"
-        fi
-        (cd "$CACHE_DIR/dl" && grep " $f\$" "$HERE/packages/$pkg/sha256sums" | sha256sum -c --quiet -) ||
-            die "$f: sha256 does not match packages/$pkg/sha256sums"
-        cp "$CACHE_DIR/dl/$f" "$top/SOURCES/"
-    done < <(rpmspec -P "$spec" 2>/dev/null | sed -n 's/^Source[0-9]*:[[:space:]]*\(https\?:\/\/.*\)/\1/p')
-}
-
-build_mesa() {
-    local spec="$top/SPECS/$pkg.spec"
-    cp "$HERE/packages/$pkg/$pkg.spec" "$spec"
-    fetch_checked "$spec"
-    cp "$HERE"/packages/"$pkg"/patches/*.patch "$top/SOURCES/"
-    find "$HERE/packages/$pkg" -maxdepth 1 -type f ! -name '*.spec' ! -name sha256sums \
-        ! -name README.md -exec cp {} "$top/SOURCES/" \;
-    finish "$spec"
-}
-
-# mesa-coopmat: aquarat/mesa (branch coopmat) at exactly mesa_commit, fetched
-# shallow (Mesa's history is large), refused unless its tree is mesa_tree and
-# its VERSION is mesa_version.
-build_mesa_coopmat() {
+# The Mesa packages (mesa-honeykrisp-plus, mesa-coopmat): a branch of
+# aquarat/mesa at exactly the spec's mesa_commit, fetched shallow (Mesa's
+# history is large), refused unless its tree is mesa_tree and its VERSION is
+# mesa_version. Source0 is <pkg>-<12-digit commit>.tar.xz; the package
+# directory's other files (wrapper, README) go to SOURCES as they are.
+build_mesa_git() {
     local spec="$top/SPECS/$pkg.spec" commit tree ver short g
     command -v git >/dev/null || die "missing git"
     cp "$HERE/packages/$pkg/$pkg.spec" "$spec"
@@ -288,19 +264,19 @@ build_mesa_coopmat() {
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "mesa_commit in $pkg.spec is not a full commit id"
     [[ $tree =~ ^[0-9a-f]{40}$ ]] || die "mesa_tree in $pkg.spec is not a full tree id"
     short=${commit:0:12}
-    g="$CACHE_DIR/git/mesa-coopmat"
+    g="$CACHE_DIR/git/$pkg"
     [ -d "$g/.git" ] || git init -q "$g"
     git -C "$g" cat-file -e "$commit^{commit}" 2>/dev/null ||
-        git -C "$g" fetch -q --depth 1 "${MESA_COOPMAT_GIT:-https://github.com/aquarat/mesa.git}" "$commit" ||
+        git -C "$g" fetch -q --depth 1 "${MESA_GIT:-${MESA_COOPMAT_GIT:-https://github.com/aquarat/mesa.git}}" "$commit" ||
         die "fetch of mesa $commit failed"
     [ "$(git -C "$g" rev-parse "$commit^{tree}")" = "$tree" ] ||
         die "mesa $short: tree is not mesa_tree $tree"
     [ "$(git -C "$g" show "$commit:VERSION")" = "$ver" ] ||
         die "mesa $short: VERSION is $(git -C "$g" show "$commit:VERSION"), mesa_version says $ver"
-    log "Source0 mesa-coopmat-$short.tar.xz (commit $commit, tree $tree)"
-    git -C "$g" archive --prefix="mesa-coopmat-$short/" "$commit" |
-        xz -T0 -6 > "$top/SOURCES/mesa-coopmat-$short.tar.xz"
-    cp "$HERE/packages/$pkg/with-coopmat" "$HERE/packages/$pkg/README.md" "$top/SOURCES/"
+    log "Source0 $pkg-$short.tar.xz (commit $commit, tree $tree)"
+    git -C "$g" archive --prefix="$pkg-$short/" "$commit" |
+        xz -T0 -6 > "$top/SOURCES/$pkg-$short.tar.xz"
+    find "$HERE/packages/$pkg" -maxdepth 1 -type f ! -name '*.spec' -exec cp {} "$top/SOURCES/" \;
     finish "$spec"
 }
 
@@ -474,8 +450,7 @@ build_reims() {
 case $pkg in
 kernel) build_kernel ;;
 apple-avd|apple-ave|apple-silicon-thunderbolt|apple-pmp-enable) build_own ;;
-mesa-honeykrisp-plus) build_mesa ;;
-mesa-coopmat) build_mesa_coopmat ;;
+mesa-honeykrisp-plus|mesa-coopmat) build_mesa_git ;;
 qemu-vmapple) build_qemu ;;
 reims-vgpu-backend) build_reims ;;
 esac

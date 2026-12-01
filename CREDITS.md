@@ -47,7 +47,10 @@ sources note.
 ## mesa-honeykrisp-plus
 
 The Mesa developers, in particular the authors of the Asahi Vulkan driver
-(Honeykrisp). This project adds two patches.
+(Honeykrisp). The package builds a branch of this project's Mesa fork: the
+`coopmat` series ([docs/mesa-coopmat.md](docs/mesa-coopmat.md)) and this project's commits for macOS
+guests (16-bit varyings, dma-buf import failure, rasterization-order
+attachment access).
 
 ## qemu-vmapple and reims-vgpu-backend
 

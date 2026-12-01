@@ -1,11 +1,25 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# mesa-honeykrisp-plus: Mesa's Asahi Vulkan driver (Honeykrisp) with this
-# project's patches, installed in its own prefix next to the system Mesa.
-# Nothing in /usr/lib64 or /usr/share/vulkan/icd.d is touched; programs use it
-# only when VK_DRIVER_FILES points at its ICD file. See README.md.
+# mesa-honeykrisp-plus: Mesa's Asahi Vulkan driver (Honeykrisp) for the
+# paravirtual GPU of macOS guests, installed in its own prefix next to the
+# system Mesa. Nothing in /usr/lib64 or /usr/share/vulkan/icd.d is touched;
+# programs use it only when VK_DRIVER_FILES points at its ICD file. See
+# README.md.
 #
-# Keep Version equal to Fedora's mesa-vulkan-drivers for the target release,
-# so the kernel interface and system libraries line up.
+# Source: github.com/aquarat/mesa, branch reims-hk-roa, pinned to mesa_commit.
+# make-srpm.sh fetches exactly that commit and refuses it unless its tree is
+# mesa_tree and its VERSION file is mesa_version. It is the coopmat branch at
+# 20e478a1ab11 (Mesa main mesa_base, 26.3.0-devel, plus this project's
+# Honeykrisp series, including VK_EXT_fragment_shader_interlock), the three
+# macOS-guest fixes that were patches 0001-0003 of this package and the guest
+# repository, and colour rasterization-order attachment access. It no longer
+# follows Fedora's Mesa version (README.md, "Version drift").
+%global mesa_commit  f086df291d1352a9e6b87262e7ccb6baf5189932
+%global mesa_tree    114d5a9526a78dd02838447c6c3c60195a10314f
+%global mesa_date    20261201
+%global mesa_version 26.3.0-devel
+%global mesa_base    063a4640270ba4e1cf9ca7e916fcc090ab24c3a4
+%global mesa_short   %(c=%{mesa_commit}; echo ${c:0:12})
+
 %global askp_prefix %{_libdir}/apple-silicon-kernel-plus/mesa
 %global icd %{askp_prefix}/share/vulkan/icd.d/asahi_icd.%{_target_cpu}.json
 
@@ -13,18 +27,16 @@
 %global __provides_exclude_from ^%{askp_prefix}/.*$
 
 Name:           mesa-honeykrisp-plus
-Version:        26.2.4
-Release:        2%{?dist}
-Summary:        Patched Mesa Asahi Vulkan driver, installed beside the system Mesa
+Version:        26.3.0~devel^%{mesa_date}git%(c=%{mesa_commit}; echo ${c:0:7})
+Release:        1%{?dist}
+Summary:        Mesa Asahi Vulkan driver for macOS guests, installed beside the system Mesa
 License:        MIT
 URL:            https://github.com/aquarat/apple-silicon-kernel-plus
-Source0:        https://archive.mesa3d.org/mesa-%{version}.tar.xz
+Source0:        mesa-honeykrisp-plus-%{mesa_short}.tar.xz
 Source1:        honeykrisp-plus
-Patch1:         0001-asahi-widen-16-bit-varyings-before-st_vary.patch
-Patch2:         0002-asahi-narrow-16-bit-flat-fragment-inputs.patch
 ExclusiveArch:  aarch64
 
-BuildRequires:  meson >= 1.3.0
+BuildRequires:  meson >= 1.4.0
 BuildRequires:  ninja-build
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
@@ -50,13 +62,19 @@ BuildRequires:  pkgconfig(LLVMSPIRVLib)
 BuildRequires:  vulkan-headers
 BuildRequires:  glslang
 BuildRequires:  pkgconfig(vulkan)
+BuildRequires:  python3
 
 Requires:       vulkan-loader
 
 %description
-Mesa %{version}'s Vulkan driver for Apple M1/M2 GPUs (Honeykrisp), built with
-the patches of the apple-silicon-kernel-plus project, for the paravirtual
-GPU of macOS guests (qemu-vmapple).
+Mesa's Vulkan driver for Apple M1/M2 GPUs (Honeykrisp) for the paravirtual
+GPU of macOS guests (qemu-vmapple, reims-vgpu-backend), from the
+reims-hk-roa branch of github.com/aquarat/mesa (commit %{mesa_short},
+%{mesa_version}). Over Mesa main it carries fixes for 16-bit varyings in
+shaders translated from Metal, fragment shader interlock (which the macOS
+login window's compositor needs), a dma-buf import fix, and colour
+rasterization-order attachment access (which Metal's framebuffer fetch on
+multisampled targets needs).
 
 It is installed in its own directory under %{_libdir} and does not
 replace the system Mesa. Programs use it only when VK_DRIVER_FILES names
@@ -67,7 +85,8 @@ Built without window-system integration (no X11/Wayland surfaces), as the
 macOS guest stack uses it: rendering is off-screen.
 
 %prep
-%autosetup -n mesa-%{version} -p1
+%autosetup -n mesa-honeykrisp-plus-%{mesa_short}
+test "$(cat VERSION)" = "%{mesa_version}"
 
 %build
 %set_build_flags
@@ -87,6 +106,29 @@ rm -rf %{buildroot}%{askp_prefix}/include %{buildroot}%{askp_prefix}/lib/pkgconf
 test -f %{buildroot}%{icd}
 install -D -m 0755 %{SOURCE1} %{buildroot}%{_bindir}/honeykrisp-plus
 sed -i 's|@ICD@|%{icd}|' %{buildroot}%{_bindir}/honeykrisp-plus
+cat > %{buildroot}%{askp_prefix}/PROVENANCE <<EOF
+package:  %{name}-%{version}-%{release}
+source:   https://github.com/aquarat/mesa branch reims-hk-roa
+commit:   %{mesa_commit} (%{mesa_date})
+tree:     %{mesa_tree}
+upstream: Mesa main %{mesa_base} (%{mesa_version})
+EOF
+
+%check
+# The ICD file must name the driver in this prefix, not a system path.
+python3 -I - %{buildroot}%{icd} %{askp_prefix}/lib/libvulkan_asahi.so <<'EOF'
+import json, sys
+icd = json.load(open(sys.argv[1]))
+path = icd["ICD"]["library_path"]
+if path != sys.argv[2]:
+    sys.exit(f"ICD library_path is {path}, expected {sys.argv[2]}")
+EOF
+test -x %{buildroot}%{askp_prefix}/lib/libvulkan_asahi.so
+grep -q '^ICD=%{icd}$' %{buildroot}%{_bindir}/honeykrisp-plus
+# Nothing outside the package's own directory and the wrapper (debug files
+# go to the -debuginfo/-debugsource subpackages).
+test -z "$(cd %{buildroot} && find . ! -type d ! -path '.%{askp_prefix}/*' \
+    ! -path '.%{_bindir}/honeykrisp-plus' ! -path './usr/lib/debug/*' ! -path './usr/src/debug/*')"
 
 %files
 %license docs/license.rst
@@ -95,6 +137,18 @@ sed -i 's|@ICD@|%{icd}|' %{buildroot}%{_bindir}/honeykrisp-plus
 %{askp_prefix}/
 
 %changelog
+* Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 26.3.0~devel^20261201gitf086df2-1
+- Built from aquarat/mesa reims-hk-roa f086df291d13 instead of Fedora's
+  26.2.4 tarball with patches: coopmat 20e478a1ab11 (Mesa main 063a4640270b,
+  26.3.0-devel, with this project's Honeykrisp series, including
+  VK_EXT_fragment_shader_interlock at sample granularity, which the macOS
+  login window's compositor pass needs), the former patches 0001 and 0002
+  and the guest repository's 0003 (fail dma-buf imports instead of aborting)
+  as commits, and colour rasterization-order attachment access (30a943fc91b,
+  f086df291d1), which serves Metal framebuffer fetch on multisampled targets
+- The prefix and the honeykrisp-plus wrapper are unchanged; the version no
+  longer follows Fedora's mesa-vulkan-drivers
+
 * Sun Oct 11 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 26.2.4-2
 - 0002 (narrow 16-bit flat fragment inputs from their 32-bit coefficients)
   is validated: in production on the macOS CI runner's GPU slot with the

@@ -215,24 +215,25 @@ table (`ave_dpe_tables.h` and the like), no firmware, no blob. The driver
 loads everything Apple-derived at run time (upstream docs/100), and
 `python3 -m unittest discover -s packages/apple-ave/tests` must pass.
 
-## Adding a Mesa patch
+## A Mesa change for macOS guests (mesa-honeykrisp-plus)
 
-1. Put it in `packages/mesa-honeykrisp-plus/patches/` as
-   `NNNN-<subject>.patch` in `git format-patch` form, with a commit message
-   and `Signed-off-by:`.
-2. Add `PatchNNNN:` to the spec, bump `Release`, add a changelog entry
-   (say if it is still being validated).
-3. `scripts/build-srpms.sh mesa-honeykrisp-plus` (the spec's `%autosetup -p1`
-   applies it; a failure shows in `rpmbuild -bp`).
+The package builds github.com/aquarat/mesa branch `reims-hk-roa` at a pinned
+commit; there are no patch files (until 26.2.4-2 there were).
 
-## A new Mesa version
+1. Commit the change on the branch (`reims-guest` holds the base without
+   the ordered-access commits; keep both current), with a document in
+   `docs/` and a row in `docs/README.md` (CONTRIBUTING.md).
+2. Test it with macOS guests: the login window and the iOS simulator
+   (aquarat/apple-macos-arm64-vm-guest), and Reims' GPU tests with
+   `VK_DRIVER_FILES` set to the build.
+3. In the spec: `mesa_commit`, `mesa_tree` (`git rev-parse <commit>^{tree}`),
+   `mesa_date`, `mesa_version` (the commit's `VERSION`), `mesa_base` if the
+   base moved, `Version`, `Release: 1`, changelog.
+4. `scripts/build-srpms.sh mesa-honeykrisp-plus`: `make-srpm.sh` refuses a
+   commit whose tree or `VERSION` does not match.
 
-When Fedora updates `mesa-vulkan-drivers` for the target release:
-
-1. `Version:` = Fedora's version, `Release: 1`, changelog.
-2. `sha256sums`: the new tarball's hash (`https://archive.mesa3d.org/`).
-3. Rebuild; patches that no longer apply need a rebase (upstream may have
-   merged them: drop those).
+A newer Mesa base means rebasing the branch onto a newer `coopmat` (or Mesa
+main) and the same steps.
 
 ## Bumping mesa-coopmat
 
