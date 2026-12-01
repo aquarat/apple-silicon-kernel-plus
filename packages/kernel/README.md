@@ -3,7 +3,7 @@
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
 `asahi-wip` branch (Linux 7.3.4, commit 201be96df565), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.4-900.asahiwip.plus5 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.4-900.asahiwip.plus7 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -252,6 +252,17 @@ As with 0030-0034, nothing changes without the PMP running: these device
 trees are only used when m1n1's stage 2 is rebuilt from them with
 `APPLE_USE_PMP`, and the report is never written while the PMP is not
 running.
+
+### Backports from mainline, patch 0040
+
+- 0040: btrfs verified a whole folio with fs-verity when only part of it
+  had been read (mainline `254e15591ee4`, since 7.4-rc2; not in 7.3.y up
+  to 7.3.7). With 4K blocks in 16K pages, every fs-verity file whose size is
+  not a multiple of 16K logged a false `FILE CORRUPTED` error, with the
+  hash of a zeroed block, each time it was read into the page cache;
+  containerd turns fs-verity on for its image blobs. Reads succeeded.
+  [docs/btrfs-fsverity-partial-folio.md](../../docs/btrfs-fsverity-partial-folio.md).
+  Drop it when the pinned tree has the fix.
 
 ## Thunderbolt in this kernel
 
