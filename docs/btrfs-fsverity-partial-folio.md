@@ -77,7 +77,8 @@ zero-block `real_hash`).
 ## Testing
 
 A KVM guest (QEMU `virt`, `-cpu host`, M1 Ultra host) booted each kernel
-with a small static `/init`: a fresh btrfs (4K sectors, 16K nodes) on a
+with a small static `/init` (`tests/btrfs-fsverity-guest/`, with the
+commands in `run-vm.sh`): a fresh btrfs (4K sectors, 16K nodes) on a
 virtio disk, ten files of 5675 bytes to 8 MiB + 4K, fs-verity enabled (4K
 Merkle blocks), page cache dropped, every file read back and compared,
 three rounds; then the `FILE CORRUPTED` lines in the kernel log were
