@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| commits | github.com/aquarat/mesa branch `reims-hk-roa`: `30a943fc91b` (asahi/hk: implement ordered colour attachment access through eMRT), `f086df291d1` (asahi/hk: refresh ordered access when binding pipelines) |
-| package | `mesa-honeykrisp-plus` ([packages/mesa-honeykrisp-plus](../packages/mesa-honeykrisp-plus/README.md)), from 26.3.0~devel^20261201gitf086df2 |
+| commits | github.com/aquarat/mesa branch `honeykrisp-plus`: `89669deebc5` (asahi/hk: implement ordered colour attachment access through eMRT), `d35855b7c24` (asahi/hk: refresh ordered access when binding pipelines); first written as `30a943fc91b` and `f086df291d1` on `reims-hk-roa` (Mesa 26.3.0-devel base) |
+| package | `mesa-honeykrisp-plus` ([packages/mesa-honeykrisp-plus](../packages/mesa-honeykrisp-plus/README.md)), from 26.3.0~devel^20261201gitf086df2 (now 27.0.0~devel^20261201git574163f) |
 | user | Reims ([aquarat/reims-vgpu](https://github.com/aquarat/reims-vgpu), `README.asahi.md`), through metal2vulkan |
 | pull requests | the package switch in this repository (see the package changelog); the Mesa commits are on the fork's branch, not a Mesa merge request |
 
@@ -68,6 +68,10 @@ On an M1 Max MacBook Pro, Fedora Asahi 44:
   complete. The `f086df291d1` follow-up was checked with a further UI and
   login run of Reims f2ee41c6 (UI test passed, no multisample refusals,
   login window complete; 036bd97 differs from it only in documentation).
+- Rebased onto `coopmat-27` in `honeykrisp-plus` (`574163f607d1`): the
+  same dEQP case (96 pass, 184 unsupported, 0 fail), Reims' GPU suites, and
+  a macOS guest UI run with no multisample refusals and a complete login
+  window.
 
 ## Limitations and open items
 

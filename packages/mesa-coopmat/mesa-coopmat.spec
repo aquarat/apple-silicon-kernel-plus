@@ -9,16 +9,17 @@
 # the driver of every other program. A program uses this driver only when
 # started through with-coopmat or with VK_DRIVER_FILES naming its ICD file.
 #
-# Source: github.com/aquarat/mesa, branch coopmat-27, pinned to mesa_commit.
+# Source: github.com/aquarat/mesa, branch honeykrisp-plus (the fork's default
+# branch, which mesa-honeykrisp-plus builds too), pinned to mesa_commit.
 # make-srpm.sh fetches exactly that commit and refuses it unless its tree is
-# mesa_tree and its VERSION file is mesa_version. It is upstream Mesa main
-# 23732583a81c (27.0.0-devel, 2026-11-19) plus 42 commits of this project
-# (the coopmat series rebased; the 3 AGX compiler fixes the previous pin
-# cherry-picked are upstream now); it is not Fedora's Mesa version
-# (README.md, "Version drift").
-%global mesa_commit  5956a5be4777994ff25cee9c5f85485eee460df2
-%global mesa_tree    a617ac5972a62a1d7ffd946ec1933703b5547584
-%global mesa_date    20261119
+# mesa_tree and its VERSION file is mesa_version. It is coopmat-27
+# 5956a5be4777 (upstream Mesa main 23732583a81c, 27.0.0-devel, plus the
+# 42-commit coopmat series) with the macOS-guest, OpenCL/BO-cache and Rusticl
+# commits on top; it is not Fedora's Mesa version (README.md, "Version
+# drift").
+%global mesa_commit  574163f607d1a7e3fa90d7a5765ce69357324301
+%global mesa_tree    4e5d727739f10c633a21ca5763e200cd7fe27c60
+%global mesa_date    20261201
 %global mesa_version 27.0.0-devel
 %global mesa_base    23732583a81cf342daa311e46afcf6d05012fae1
 %global mesa_short   %(c=%{mesa_commit}; echo ${c:0:12})
@@ -75,11 +76,12 @@ BuildRequires:  python3
 Requires:       vulkan-loader
 
 %description
-Mesa's Vulkan driver for Apple M1/M2 GPUs (Honeykrisp) from the coopmat-27
-branch of github.com/aquarat/mesa (commit %{mesa_short}): Mesa main of
-2026-11-19 (%{mesa_version}) with this project's Honeykrisp compute and
-profiling changes and VK_KHR_cooperative_matrix, which ggml's Vulkan
-backend uses for matrix multiplication and flash attention.
+Mesa's Vulkan driver for Apple M1/M2 GPUs (Honeykrisp) from the
+honeykrisp-plus branch of github.com/aquarat/mesa (commit %{mesa_short}):
+Mesa main of 2026-11-19 (%{mesa_version}) with this project's Honeykrisp
+compute and profiling changes and VK_KHR_cooperative_matrix, which ggml's
+Vulkan backend uses for matrix multiplication and flash attention. The same
+source as mesa-honeykrisp-plus, installed separately and versioned.
 
 It is installed in its own versioned directory under
 %{_libdir}/apple-silicon-kernel-plus/mesa-coopmat/ and does not
@@ -113,7 +115,7 @@ install -m 0644 %{SOURCE2} %{buildroot}%{coopmat_prefix}/README.md
 install -m 0644 docs/license.rst %{buildroot}%{coopmat_prefix}/license.rst
 cat > %{buildroot}%{coopmat_prefix}/PROVENANCE <<EOF
 package:  %{name}-%{version}-%{release}
-source:   https://github.com/aquarat/mesa branch coopmat-27
+source:   https://github.com/aquarat/mesa branch honeykrisp-plus
 commit:   %{mesa_commit} (%{mesa_date})
 tree:     %{mesa_tree}
 upstream: Mesa main %{mesa_base} (%{mesa_version})
@@ -151,6 +153,20 @@ echo "driver:   lib/libvulkan_asahi.so sha256 $(sha256sum %{buildroot}%{coopmat_
 %{coopmat_prefix}/share/
 
 %changelog
+* Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 27.0.0~devel^20261201git574163f-1
+- aquarat/mesa honeykrisp-plus 574163f607d1, the fork's consolidated
+  default branch, which mesa-honeykrisp-plus builds too: coopmat-27
+  5956a5be4777 (this package's previous source) plus the five macOS-guest
+  commits (16-bit varyings, dma-buf import failure, colour
+  rasterization-order attachment access), six OpenCL/BO-cache commits (one,
+  6da073a0d16, partially unrolls counted loops in the shared NIR/AGX
+  compiler) and a Rusticl BitFlags adaptation
+- dEQP-VK cooperative_matrix: 540 pass, 0 fail, with no per-case difference
+  from a clean coopmat-27 build
+- The versioned prefix scheme is unchanged: this version installs into
+  27.0.0-devel-574163f607d1/; services that name the previous versioned ICD
+  path keep it until they are moved
+
 * Thu Nov 19 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 27.0.0~devel^20261119git5956a5b-1
 - aquarat/mesa coopmat-27 5956a5be4777: the coopmat series rebased onto
   Mesa main 23732583a81c (27.0.0-devel). The three AGX compiler fixes the

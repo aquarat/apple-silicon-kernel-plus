@@ -23,7 +23,7 @@
 
 Name:           reims-vgpu-backend
 Version:        %{crate_version}^%{reims_date}git%(c=%{reims_commit}; echo ${c:0:7})
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Reims paravirtual GPU for macOS guests, as a separate process
 # Reims: LICENSE and README say LGPL-3.0-or-later, as does the backend
 # crate's Cargo.toml; the other Reims crates' Cargo.toml say
@@ -60,8 +60,8 @@ Requires:       vulkan-loader
 Requires:       spirv-tools
 # The login window needs fragment shader interlock and multisampled
 # framebuffer fetch needs rasterization-order attachment access: the
-# reims-hk-roa build of mesa-honeykrisp-plus has both.
-Recommends:     mesa-honeykrisp-plus >= 26.3.0~devel^20261201gitf086df2
+# honeykrisp-plus branch build of mesa-honeykrisp-plus has both.
+Recommends:     mesa-honeykrisp-plus >= 27.0.0~devel^20261201git574163f
 Provides:       apv-gpu-proxy-backend = %{apv_protocol}
 # The crates linked into the binary, from Cargo.lock (make-srpm.sh fills
 # these in from `cargo tree`).
@@ -139,6 +139,11 @@ grep -q -- '--socket' usage.txt
 %{_libexecdir}/qemu-vmapple/reims-vgpu-backend
 
 %changelog
+* Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261201git036bd97-2
+- Packaging only: recommends mesa-honeykrisp-plus
+  27.0.0~devel^20261201git574163f or later, the build from aquarat/mesa
+  honeykrisp-plus
+
 * Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261201git036bd97-1
 - reims-vgpu 036bd97 (metal2vulkan b660c6b): a macOS 26.4 guest draws a
   complete login window and an iOS 26.4 simulator home screen with correct

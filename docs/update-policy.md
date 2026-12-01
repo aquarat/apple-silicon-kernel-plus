@@ -59,18 +59,20 @@ of response times.
 
 ## mesa-honeykrisp-plus
 
-- Tracks the `reims-hk-roa` branch of `aquarat/mesa` (the `coopmat` branch
-  plus the macOS-guest commits), by hand, pinned to a commit; not Fedora's
-  Mesa version (until 26.2.4-2 it was Fedora's tarball with patch files).
+- Tracks the `honeykrisp-plus` branch of `aquarat/mesa` (the fork's default:
+  `coopmat-27` plus the macOS-guest and OpenCL commits), by hand, pinned to a
+  commit; not Fedora's Mesa version (until 26.2.4-2 it was Fedora's tarball
+  with patch files; 26.3.0~devel^20261201gitf086df2 pinned `reims-hk-roa`).
 - A move to a newer base rebases the branch and is tested with macOS guests
   (login window and the iOS simulator) before the pin changes. Commits that
   upstream Mesa merges are dropped in the rebase.
 
 ## mesa-coopmat
 
-- Tracks the `coopmat` branch of `aquarat/mesa` (a Mesa main snapshot with
-  cooperative matrices), by hand, pinned to one commit. It does not follow
-  Fedora's Mesa version.
+- Tracks the `honeykrisp-plus` branch of `aquarat/mesa` (a Mesa main snapshot
+  with cooperative matrices and the macOS-guest commits; `coopmat`, then
+  `coopmat-27`, before 2026-12-01), by hand, pinned to one commit, the same
+  commit as `mesa-honeykrisp-plus`. It does not follow Fedora's Mesa version.
 - Each pin installs into its own versioned directory; programs that name the
   versioned ICD file directly stop finding a GPU after an update instead of
   silently changing driver. `with-coopmat` always points at the installed pin.
