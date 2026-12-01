@@ -240,7 +240,8 @@ compute series (as `coopmat-27` is) and the same steps.
 
 ## Bumping mesa-coopmat
 
-It follows the `coopmat` branch of github.com/aquarat/mesa, by hand; the
+It follows the `honeykrisp-plus` branch of github.com/aquarat/mesa, by hand,
+at the same commit as `mesa-honeykrisp-plus` (one source for both); the
 steps are in packages/mesa-coopmat/README.md ("Version drift"):
 `mesa_commit`, `mesa_tree`, `mesa_date`, `mesa_version`, `mesa_base` and
 `Version` in the spec, `Release: 1`, changelog. `make-srpm.sh` refuses a

@@ -8,9 +8,9 @@ asked to.
 
 | path | what |
 |---|---|
-| `/usr/lib64/apple-silicon-kernel-plus/mesa-coopmat/27.0.0-devel-5956a5be4777/lib/libvulkan_asahi.so` | the driver |
-| `.../27.0.0-devel-5956a5be4777/share/vulkan/icd.d/asahi_icd.aarch64.json` | its ICD file, outside `/usr/share/vulkan/icd.d` |
-| `.../27.0.0-devel-5956a5be4777/PROVENANCE` | source commit, tree, upstream base, driver SHA256 |
+| `/usr/lib64/apple-silicon-kernel-plus/mesa-coopmat/27.0.0-devel-574163f607d1/lib/libvulkan_asahi.so` | the driver |
+| `.../27.0.0-devel-574163f607d1/share/vulkan/icd.d/asahi_icd.aarch64.json` | its ICD file, outside `/usr/share/vulkan/icd.d` |
+| `.../27.0.0-devel-574163f607d1/PROVENANCE` | source commit, tree, upstream base, driver SHA256 |
 | `/usr/lib64/apple-silicon-kernel-plus/mesa-coopmat/bin/with-coopmat` | runs a command with this driver |
 
 The versioned directory changes with each source pin; the wrapper path
@@ -40,16 +40,29 @@ is a ggml setting, not part of the driver; set it in the job if you need it.
 
 ## Source
 
-github.com/aquarat/mesa, branch `coopmat-27`, pinned in the spec:
+github.com/aquarat/mesa, branch `honeykrisp-plus` (the fork's default
+branch), pinned in the spec. Since 27.0.0~devel^20261201git574163f both Mesa
+packages, this one and `mesa-honeykrisp-plus`, build from that branch; they
+differ only in install layout (this one versioned, opt-in through
+`with-coopmat`).
 
 | | |
 |---|---|
-| commit | `5956a5be4777994ff25cee9c5f85485eee460df2` (2026-11-19) |
-| tree | `a617ac5972a62a1d7ffd946ec1933703b5547584` |
+| commit | `574163f607d1a7e3fa90d7a5765ce69357324301` (2026-12-01) |
+| tree | `4e5d727739f10c633a21ca5763e200cd7fe27c60` |
 | upstream base | Mesa main `23732583a81cf342daa311e46afcf6d05012fae1` (2026-11-19, `27.0.0-devel`) |
 | on top | 42 commits: Honeykrisp compute overlap and the light in-stream barrier for buffer-only compute dependencies, GPU timing/profiling (`HK_GPUTIME`, `HK_PERFTEST`), shader-cache key and bounds-check fixes, scratch and spill fixes, tessellation, `VK_EXT_fragment_shader_interlock`, the prototype `VK_KHR_cooperative_matrix` on the SIMD-group matrix FMA with native mixed f16 x f16 + f32 FMA, and a register allocation fix for `simd_matrix_fmadd`. The fork's README (its landing page) describes them commit by commit. |
 
-`coopmat-27` is the previous pin's branch `coopmat` rebased onto Mesa main.
+`honeykrisp-plus` is `coopmat-27` `5956a5be4777` (the previous pin: the 42
+commits above on Mesa main `23732583a81c`) plus the five macOS-guest commits
+(16-bit varyings, dma-buf import failure, colour rasterization-order
+attachment access), six OpenCL/BO-cache commits and a Rusticl BitFlags
+adaptation ([packages/mesa-honeykrisp-plus](../mesa-honeykrisp-plus/README.md#what-it-carries)).
+One of them, `6da073a0d16` (partial unrolling of counted loops), changes the
+shared NIR/AGX compiler; dEQP-VK `cooperative_matrix` gave 540 pass, 0 fail,
+with no per-case difference from a clean `coopmat-27` build.
+
+`coopmat-27` is the earlier pin's branch `coopmat` rebased onto Mesa main.
 The three AGX compiler fixes that the previous pin `20e478a1ab11`
 cherry-picked (`bebbaf49`, `bbeb2dca`, `b47973d0`) are upstream now and were
 dropped. Every other commit applied unchanged, apart from a one-line
@@ -72,7 +85,7 @@ mechanical rebase (the compute and compiler changes depend on main); bump
 the pin instead when the branch moves, or rebase the series onto newer Mesa
 main on a new branch (as `coopmat-27` was):
 
-1. `git ls-remote https://github.com/aquarat/mesa.git refs/heads/coopmat-27`
+1. `git ls-remote https://github.com/aquarat/mesa.git refs/heads/honeykrisp-plus`
 2. In the spec: `mesa_commit`, `mesa_tree` (`git rev-parse <commit>^{tree}`),
    `mesa_date`, `mesa_version` (the tree's `VERSION`), `mesa_base` and the
    `Version` tag; `Release: 1`; changelog.
@@ -87,8 +100,11 @@ main on a new branch (as `coopmat-27` was):
 
 Experimental. The previous pin `20e478a1ab11` is in daily use on M1 Max
 (t6001) and M1 Pro (t6000) for ggml compute: llama.cpp,
-stable-diffusion.cpp and CLIP image embeddings. This pin, `5956a5be4777`,
-has passed the checks below but has not been deployed yet.
+stable-diffusion.cpp and CLIP image embeddings. The checks below were run on
+`5956a5be4777`; the current pin `574163f607d1` adds the commits listed under
+Source and repeated the dEQP `cooperative_matrix` result case for case.
+Neither has been deployed yet: hosts that name a versioned ICD path keep it
+until they are moved.
 `VK_KHR_cooperative_matrix` here is a prototype from a personal branch, not
 upstream Mesa. Report problems to this project, not to Mesa.
 

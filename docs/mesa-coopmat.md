@@ -3,16 +3,17 @@
 | | |
 |---|---|
 | package | `mesa-coopmat` ([packages/mesa-coopmat](../packages/mesa-coopmat/README.md)) |
-| source | [aquarat/mesa](https://github.com/aquarat/mesa) branch `coopmat-27`, pinned to `5956a5be4777` (tree `a617ac5972a6`) in the spec; no patch files in this repository |
-| pull requests | #1 (the package, pin `71969e3`), #16 (pin `20e478a1ab11`: three upstream AGX compiler fixes), #17 (GPU validation of that pin), #26 (pin `5956a5be4777`: the series rebased onto Mesa main 27.0.0-devel) |
+| source | [aquarat/mesa](https://github.com/aquarat/mesa) branch `honeykrisp-plus`, pinned to `574163f607d1` (tree `4e5d727739f1`) in the spec, the same source as `mesa-honeykrisp-plus`; until 27.0.0~devel^20261119git5956a5b branch `coopmat-27`; no patch files in this repository |
+| pull requests | #1 (the package, pin `71969e3`), #16 (pin `20e478a1ab11`: three upstream AGX compiler fixes), #17 (GPU validation of that pin), #26 (pin `5956a5be4777`: the series rebased onto Mesa main 27.0.0-devel), #33 (pin `574163f607d1`: the consolidated `honeykrisp-plus` branch) |
 
-The fork's default branch `honeykrisp-plus` (`574163f607d1`, which
-`mesa-honeykrisp-plus` builds) is a superset of this package's source:
-`coopmat-27` `5956a5be4777` plus the macOS-guest commits and OpenCL/BO-cache
-work, one of which (`6da073a0d16`, partial unrolling of counted loops)
-changes the shared NIR/AGX compiler. Its dEQP-VK `cooperative_matrix` run
-matched a clean `coopmat-27` build case for case (540 pass, 0 fail). This
-package stays pinned to `coopmat-27` until a decision to move it.
+Both Mesa packages build the fork's default branch `honeykrisp-plus`
+(`574163f607d1`): `coopmat-27` `5956a5be4777` (this package's previous
+source) plus the macOS-guest commits and OpenCL/BO-cache work, one of which
+(`6da073a0d16`, partial unrolling of counted loops) changes the shared
+NIR/AGX compiler. Its dEQP-VK `cooperative_matrix` run matched a clean
+`coopmat-27` build case for case (540 pass, 0 fail). This package keeps its
+versioned prefix, so the move reaches a service only when its ICD path is
+changed.
 
 ## What it does
 
@@ -47,6 +48,7 @@ commit, with its knobs and measurements.
 | `71969e3` (#1) | main `063a4640270b`, 2026-08-26, 26.3.0-devel | 39 commits |
 | `20e478a1ab11` (#16) | same | the 39, plus three AGX compiler fixes cherry-picked from later main: `bbeb2dca` (!44700, shift-count masking), `bebbaf49` (!44475, phi register shuffling), `b47973d0` (!45571, signext with `abs`) |
 | `5956a5be4777` (#26) | main `23732583a81c`, 2026-11-19, 27.0.0-devel | 42 commits: the 39, plus the light dependency barrier (3 commits, aquarat/mesa PR #1). The three cherry-picks are upstream now and were dropped. |
+| `574163f607d1` (#33) | same | the 42, plus the five macOS-guest commits, six OpenCL/BO-cache commits (`6da073a0d16` changes the shared NIR/AGX compiler) and a Rusticl BitFlags adaptation: branch `honeykrisp-plus`, shared with `mesa-honeykrisp-plus` |
 
 ## Why
 

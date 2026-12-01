@@ -38,7 +38,8 @@ tree and `VERSION`).
 | `a47ad3cd38f`, `6ad82fa26a7`, `472f810f539`, `6da073a0d16`, `fa93577d71e`, `129f7ad8d5d`, `89f50dc5a6d` | OpenCL (Rusticl) and buffer-object cache work: overlapping kernel dispatches, cached host-readable buffers, staged reads of large write-combined textures, compute-blit leak fixes and a BO-cache cap at RAM/8, and a Rusticl BitFlags adaptation. `6da073a0d16` (partial unrolling of counted loops) changes the shared NIR/AGX compiler, so it reaches Vulkan shaders too; the validation below covers it |
 
 The branch's own README (its landing page) describes these commit by
-commit. Until 26.3.0~devel^20261201gitf086df2-1 the package pinned the
+commit. `mesa-coopmat` builds the same commit, installed in its own
+versioned prefix for compute. Until 26.3.0~devel^20261201gitf086df2-1 the package pinned the
 earlier branch `reims-hk-roa` (`f086df291d13`, on `coopmat` 20e478a1ab11);
 it is kept for reference.
 

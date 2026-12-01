@@ -69,9 +69,10 @@ of response times.
 
 ## mesa-coopmat
 
-- Tracks the `coopmat` branch of `aquarat/mesa` (a Mesa main snapshot with
-  cooperative matrices), by hand, pinned to one commit. It does not follow
-  Fedora's Mesa version.
+- Tracks the `honeykrisp-plus` branch of `aquarat/mesa` (a Mesa main snapshot
+  with cooperative matrices and the macOS-guest commits; `coopmat`, then
+  `coopmat-27`, before 2026-12-01), by hand, pinned to one commit, the same
+  commit as `mesa-honeykrisp-plus`. It does not follow Fedora's Mesa version.
 - Each pin installs into its own versioned directory; programs that name the
   versioned ICD file directly stop finding a GPU after an update instead of
   silently changing driver. `with-coopmat` always points at the installed pin.
