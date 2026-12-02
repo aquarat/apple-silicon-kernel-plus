@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:56:24 +0000
+Subject: [PATCH 46/49] interconnect: apple: pmp-icc: Check the agents' slots
+ against the ADT
+
+The provider's per-SoC tables say which dashboard slot each agent
+(CPU cluster, encoder) owns. A wrong slot would put a request into
+another agent's slot. The slots are numbered by the PMP in the order of
+the records of the ADT's iop-pmp-nub "soc-device" table that have a
+DVFS slot, and m1n1 copies that table into the pmp node as
+"apple,tunable-soc-device" when it starts the PMP. So the machine
+carries the data the tables were written from.
+
+Check the table at probe: every agent's slot must hold the record it
+is named after (EACC0, PACC0, PACC1 and AVE0 on t6000/t6001), and the
+table must not have more slots than the dashboard range. SoCs added
+from now on can require the check to pass, and get no provider without
+a matching table, which also keeps the provider away from machines on
+which m1n1 did not start the PMP. For t6000 and t6001 nothing changes:
+the result is only logged ("agent slots match the ADT soc-device
+table", or a warning naming the mismatch), and the provider registers
+either way, as before.
+
+The record layout (124 bytes, a slot flag at +44, the name at +116) and
+the numbering rule are interface facts first documented by the
+apple-m-series-ave-driver project (its docs/75); applied to the
+restore-image ADTs they reproduce every t6001 slot used so far (the
+three clusters and AVE0).
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/interconnect/apple/pmp-icc.c | 91 ++++++++++++++++++++++++++--
+ 1 file changed, 87 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
+index 896ce7ae8fab..daeddb301730 100644
+--- a/drivers/interconnect/apple/pmp-icc.c
++++ b/drivers/interconnect/apple/pmp-icc.c
+@@ -17,13 +17,27 @@
+ #include <linux/platform_device.h>
+ #include <linux/soc/apple/pmp-icc.h>
+ #include <linux/soc/apple/pmp-report.h>
++#include <linux/string.h>
++#include <linux/unaligned.h>
+ 
+ #define APPLE_PMP_ICC_ID_BASE	0x30
+ #define APPLE_PMP_ICC_DRAM_ID	0x40
+ 
++/*
++ * The ADT's iop-pmp-nub "soc-device" table, which m1n1 copies into the pmp
++ * node as "apple,tunable-soc-device" when it starts the PMP: one 124-byte
++ * record per PMP agent. Records whose word at +44 is non-zero have a DVFS
++ * slot; slots are numbered in record order. +116 holds the agent's name.
++ */
++#define APPLE_PMP_SOC_DEV_SIZE	124
++#define APPLE_PMP_SOC_DEV_DVFS	44
++#define APPLE_PMP_SOC_DEV_NAME	116
++#define APPLE_PMP_SOC_DEV_NAMELEN 8
++
+ struct apple_pmp_icc_agent {
+ 	const char *name;
+ 	unsigned int slot;
++	const char *adt;	/* name of the agent's soc-device record */
+ };
+ 
+ struct apple_pmp_icc_step {
+@@ -36,6 +50,12 @@ struct apple_pmp_icc_soc {
+ 	unsigned int n_agents;
+ 	const struct apple_pmp_icc_step *steps;
+ 	unsigned int n_steps;
++	/*
++	 * Register only on a PMP set up by m1n1 whose soc-device table puts
++	 * every agent in its slot. Without it the table is only checked when
++	 * present, and a mismatch is reported but not acted on.
++	 */
++	bool need_adt;
+ };
+ 
+ struct apple_pmp_icc_node {
+@@ -58,10 +78,10 @@ struct apple_pmp_icc {
+  * first video encoder (AVE0).
+  */
+ static const struct apple_pmp_icc_agent apple_pmp_icc_t600x_agents[] = {
+-	{ APPLE_PMP_ICC_CPU_CLUSTER0, 0 },
+-	{ APPLE_PMP_ICC_CPU_CLUSTER1, 1 },
+-	{ APPLE_PMP_ICC_CPU_CLUSTER2, 2 },
+-	{ APPLE_PMP_ICC_AVE0, 9 },
++	{ APPLE_PMP_ICC_CPU_CLUSTER0, 0, "EACC0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER1, 1, "PACC0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER2, 2, "PACC1" },
++	{ APPLE_PMP_ICC_AVE0, 9, "AVE0" },
+ };
+ 
+ /*
+@@ -141,6 +161,65 @@ static int apple_pmp_icc_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
+ 	return 0;
+ }
+ 
++/*
++ * Check the agents' slots against this machine's own soc-device table.
++ * Return: 0 if every agent's slot holds the record it is named after,
++ * -ENODEV if there is no table (m1n1 did not start the PMP), -EINVAL if an
++ * agent is not where the table puts it.
++ */
++static int apple_pmp_icc_check_adt(struct device *dev, const struct apple_pmp_icc_soc *soc,
++				   unsigned int n_slots)
++{
++	struct device_node *np;
++	const u8 *tbl;
++	unsigned int i, slot, off;
++	int len, ret = 0;
++
++	np = of_find_compatible_node(NULL, NULL, "apple,t6000-pmp-v2");
++	if (!np)
++		return -ENODEV;
++	tbl = of_get_property(np, "apple,tunable-soc-device", &len);
++	if (!tbl || len <= 0 || len % APPLE_PMP_SOC_DEV_SIZE) {
++		ret = -ENODEV;
++		goto out;
++	}
++
++	for (slot = 0, off = 0; off < len; off += APPLE_PMP_SOC_DEV_SIZE)
++		if (get_unaligned_le32(tbl + off + APPLE_PMP_SOC_DEV_DVFS))
++			slot++;
++	if (slot > n_slots) {
++		dev_warn(dev, "ADT soc-device table has %u DVFS slots, the dashboard %u\n",
++			 slot, n_slots);
++		ret = -EINVAL;
++		goto out;
++	}
++
++	for (i = 0; i < soc->n_agents; i++) {
++		char name[APPLE_PMP_SOC_DEV_NAMELEN + 1] = "";
++
++		for (slot = 0, off = 0; off < len; off += APPLE_PMP_SOC_DEV_SIZE) {
++			if (!get_unaligned_le32(tbl + off + APPLE_PMP_SOC_DEV_DVFS))
++				continue;
++			if (slot++ == soc->agents[i].slot) {
++				memcpy(name, tbl + off + APPLE_PMP_SOC_DEV_NAME,
++				       APPLE_PMP_SOC_DEV_NAMELEN);
++				break;
++			}
++		}
++		if (strcmp(name, soc->agents[i].adt)) {
++			dev_warn(dev, "%s: ADT soc-device slot %u is \"%s\", not %s\n",
++				 soc->agents[i].name, soc->agents[i].slot, name,
++				 soc->agents[i].adt);
++			ret = -EINVAL;
++		}
++	}
++	if (!ret)
++		dev_info(dev, "agent slots match the ADT soc-device table\n");
++out:
++	of_node_put(np);
++	return ret;
++}
++
+ static int apple_pmp_icc_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -160,6 +239,10 @@ static int apple_pmp_icc_probe(struct platform_device *pdev)
+ 	if (!dev->parent || apple_pmp_dvfs_slots(dev->parent) == 0)
+ 		return -ENODEV;
+ 
++	ret = apple_pmp_icc_check_adt(dev, soc, apple_pmp_dvfs_slots(dev->parent));
++	if (ret && soc->need_adt)
++		return -ENODEV;
++
+ 	icc = devm_kzalloc(dev, sizeof(*icc), GFP_KERNEL);
+ 	if (!icc)
+ 		return -ENOMEM;

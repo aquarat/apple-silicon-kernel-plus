@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:57:26 +0000
+Subject: [PATCH 48/49] interconnect: apple: pmp-icc: Add t6002, and t8112's
+ slots
+
+t6002 (M1 Ultra) is two t6001 dies with one PMP and one dashboard, on
+die 0. Its ADT soc-device table (j375d, macOS 13.5 and 27.2.1 restore
+images) lists die 0's agents in t6001's order and slots, followed by
+the second die's: EACC1, PACC2 and PACC3 have slots 21, 22 and 23. All
+39 slots fit t6001's dashboard range (SOC-DEV-DVFS, indices 264-303),
+and t6002 has the same PMP performance domains as t6001 (PMP-SOC,
+PMP-FAB0-3, PMP-DCS), so a request word means the same thing there.
+The cpu-map's cluster3-5 are the second die's E and P clusters, in
+the order of those records. Describe the six clusters and AVE0, with
+t6001's bandwidth steps, which are not calibrated on t6002.
+
+t8112's slots are EACC0 0, PACC0 1 and AVE 7 (ADT j473 and j413), but
+its PMP has no fabric DVFS domain and no PMP-* performance domains:
+t6001's fabric steps do not apply, and nobody has measured what a
+cluster's request should hold, or whether a streaming CPU loses
+bandwidth with the PMP running there at all. The table is added
+without steps, and the provider does not register on t8112.
+
+Both new SoCs require the machine's own soc-device table to match
+(the check of the previous patch): the table is there only when m1n1
+started the PMP, so on t6002 and t8112 machines without the PMP, which
+is every one with Fedora's device trees, the provider does not
+register, and the CPU votes are not loaded. t6000 and t6001 are
+unchanged.
+
+The PMP has never run on a t6002, and the provider is compile-tested
+only there.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/interconnect/apple/pmp-icc.c | 53 +++++++++++++++++++++++++++-
+ 1 file changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
+index daeddb301730..471e4f65d3f0 100644
+--- a/drivers/interconnect/apple/pmp-icc.c
++++ b/drivers/interconnect/apple/pmp-icc.c
+@@ -103,6 +103,50 @@ static const struct apple_pmp_icc_soc apple_pmp_icc_t600x = {
+ 	.n_steps = ARRAY_SIZE(apple_pmp_icc_t600x_steps),
+ };
+ 
++/*
++ * t6002: die 0 as t6001; the second die's clusters (EACC1, PACC2, PACC3,
++ * the cpu-map's cluster3-5) have slots 21-23 of the same dashboard (ADT
++ * soc-device, j375d). t6002 has t6001's PMP-FAB0-3/PMP-DCS performance
++ * domains and dashboard range, so t6001's steps are used; they are not
++ * calibrated on t6002.
++ */
++static const struct apple_pmp_icc_agent apple_pmp_icc_t6002_agents[] = {
++	{ APPLE_PMP_ICC_CPU_CLUSTER0, 0, "EACC0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER1, 1, "PACC0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER2, 2, "PACC1" },
++	{ APPLE_PMP_ICC_AVE0, 9, "AVE0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER3, 21, "EACC1" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER4, 22, "PACC2" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER5, 23, "PACC3" },
++};
++
++static const struct apple_pmp_icc_soc apple_pmp_icc_t6002 = {
++	.agents = apple_pmp_icc_t6002_agents,
++	.n_agents = ARRAY_SIZE(apple_pmp_icc_t6002_agents),
++	.steps = apple_pmp_icc_t600x_steps,
++	.n_steps = ARRAY_SIZE(apple_pmp_icc_t600x_steps),
++	.need_adt = true,
++};
++
++/*
++ * t8112: slots from the ADT soc-device table (j473, j413). Its PMP has no
++ * fabric DVFS domain and no PMP-* performance domains (DCS and SOC are
++ * PMGR domains 3 and 1), so t600x's fabric steps mean nothing here and
++ * what a cluster's request should hold is not known: no steps, no
++ * provider, until they are measured.
++ */
++static const struct apple_pmp_icc_agent apple_pmp_icc_t8112_agents[] = {
++	{ APPLE_PMP_ICC_CPU_CLUSTER0, 0, "EACC0" },
++	{ APPLE_PMP_ICC_CPU_CLUSTER1, 1, "PACC0" },
++	{ APPLE_PMP_ICC_AVE0, 7, "AVE" },
++};
++
++static const struct apple_pmp_icc_soc apple_pmp_icc_t8112 = {
++	.agents = apple_pmp_icc_t8112_agents,
++	.n_agents = ARRAY_SIZE(apple_pmp_icc_t8112_agents),
++	.need_adt = true,
++};
++
+ static u64 apple_pmp_icc_value(const struct apple_pmp_icc_soc *soc, u32 kbps,
+ 			       unsigned int soc_level)
+ {
+@@ -230,9 +274,12 @@ static int apple_pmp_icc_probe(struct platform_device *pdev)
+ 	unsigned int i;
+ 	int ret;
+ 
+-	/* t6002 has two dies' worth of clusters and agents: not described yet */
+ 	if (of_machine_is_compatible("apple,t6000") || of_machine_is_compatible("apple,t6001"))
+ 		soc = &apple_pmp_icc_t600x;
++	else if (of_machine_is_compatible("apple,t6002"))
++		soc = &apple_pmp_icc_t6002;
++	else if (of_machine_is_compatible("apple,t8112"))
++		soc = &apple_pmp_icc_t8112;
+ 	else
+ 		return -ENODEV;
+ 
+@@ -242,6 +289,10 @@ static int apple_pmp_icc_probe(struct platform_device *pdev)
+ 	ret = apple_pmp_icc_check_adt(dev, soc, apple_pmp_dvfs_slots(dev->parent));
+ 	if (ret && soc->need_adt)
+ 		return -ENODEV;
++	if (!soc->n_steps) {
++		dev_info(dev, "request levels for this SoC not known yet: no provider\n");
++		return -ENODEV;
++	}
+ 
+ 	icc = devm_kzalloc(dev, sizeof(*icc), GFP_KERNEL);
+ 	if (!icc)

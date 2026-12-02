@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:57:41 +0000
+Subject: [PATCH 49/49] arm64: dts: apple: t6002: Report the GPU to the PMP
+ while its driver is bound
+
+The GPU's PMP report entry (report@9, reported while the GPU driver is
+bound) was deleted on t6002 because the right bit for a two-die GPU had
+not been checked. t6002's Apple device tree (j375d, macOS 13.5 and
+27.2.1 restore images) has a single PMGR device GFX, id 10 and
+notify_pmp, for both dies, and a single AGX record in the PMP's
+soc-device table, at index 9 with id 10, the same as t6000 and t6001.
+So bit 9 is right whether the PMP numbers its report bits by record
+index or by id - 1, and there is nothing to report for the second die:
+the GPU's PMGR domain already depends on both dies' AFR domains. The
+report goes to the one dashboard, on die 0.
+
+Keep the entry on t6002. Without the PMP running nothing is written:
+the entry only reports once the PMP has started, and Fedora's device
+trees do not start it. Not tested on hardware: the PMP has never run
+on a t6002.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/apple/t6002.dtsi | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/apple/t6002.dtsi b/arch/arm64/boot/dts/apple/t6002.dtsi
+index c60c62ab894d..c9d675dbb429 100644
+--- a/arch/arm64/boot/dts/apple/t6002.dtsi
++++ b/arch/arm64/boot/dts/apple/t6002.dtsi
+@@ -319,6 +319,12 @@ &ps_gfx {
+ 	power-domains = <&ps_afr>, <&ps_afr_die1>;
+ };
+ 
++/*
++ * pmp_report_gfx (report@9, t600x-die0.dtsi) covers the whole GPU: t6002's
++ * Apple device tree has a single GFX device (id 10) and a single AGX PMP
++ * agent for both dies, reported on die 0's dashboard.
++ */
++
+ &pmp {
+ 	apple,pio-ranges = <0x2 0x82000000 0x0 0x1000000>,
+ 		<0x3 0x4000000 0x0 0x1000000>,
+@@ -376,9 +382,6 @@ pmp_report_dispext3_die1: report@36 {
+ 	};
+ };
+ 
+-/* Not tested on t6002 (the PMP has not been run on a two-die machine). */
+-/delete-node/ &pmp_report_gfx;
+-
+ &gpu {
+ 	compatible = "apple,agx-t6002", "apple,agx-g13d", "apple,agx-g13s";
+ };
