@@ -4,7 +4,7 @@
 |---|---|
 | files | `packages/kernel/configs/plus-aarch64.config` (no patch) |
 | options | `CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y`, `CONFIG_ZRAM_MEMORY_TRACKING=y`, `CONFIG_CRYPTO_ZSTD=y`, `CONFIG_ZSWAP_COMPRESSOR_DEFAULT_ZSTD=y` (with `# CONFIG_ZSWAP_COMPRESSOR_DEFAULT_LZO is not set`) |
-| package | `kernel`, 7.3.4 |
+| package | `kernel`, from 7.3.4 `plus8` |
 | was | Fedora's choices: all off, `CRYPTO_ZSTD=m`, zswap default `lzo` |
 
 ## What it does
