@@ -1,6 +1,6 @@
 # PMP vote policies: hardware test kit
 
-For patches 0050-0057 (`apple-cpu-memvote` policies; design in
+For patches 0050-0058 (`apple-cpu-memvote` policies; design in
 [docs/pmp-memdemand.md](../../docs/pmp-memdemand.md)). Everything here is
 for an M1 Pro/Max (t6000/t6001; t6002 untested) **with the PMP running**
 and a kernel with those patches. Without the PMP, `vote_stats` shows
@@ -78,7 +78,8 @@ Per policy and workload (`summarize.py` columns):
   `migrate` per-cluster `first` against `stay`;
 - power `W`: `idle` (must equal `auto`/`off`: no idle cost),
   `sha256x10` (must stay at `off`'s level: a request under compute-bound
-  load costs about 2.4 W; `force` shows the cost), and under memory load;
+  load costs 0.8-2.3 W by level; `force` shows the cost), and under memory
+  load;
 - the vote: `writes_s` (dashboard writes per second, summed over
   clusters), `voted_pct` (cluster-time with a request), `kicks_s`,
   `worker_s` (engine wake-ups), `ticks_s` (PMU overflow interrupts),
@@ -102,17 +103,26 @@ Per policy and workload (`summarize.py` columns):
   check `bursts` too (a task whose average is high votes at switch-in).
 - hints: `hint-only` must give `stream1` full bandwidth while `sha256x10`
   (not hinted) stays at `off`'s power.
+- The E cluster (0058): the PMP applies a request only while its cluster
+  is powered, so a held P request is free at idle but a held E request
+  costs ~0.5 W. Compare `idle` power of `auto` and `auto+ehold`, and the E
+  cluster's `ms_voted` (`little 1` in `vote_stats`) in the engine modes;
+  `stream1e` must still get its bandwidth (the E request comes after
+  `e_delay_us`, 2 ms).
+- Fabric and DRAM clocks are shared: a P cluster's request also lifts an
+  awake E cluster, so read `stream1e` with that in mind.
 - Kernel log: warnings, "request of ... failed", PMP crashes, hangs. The
   engine's kthread is `apple-memvote` (SCHED_FIFO): it should be nearly
   idle (`worker_s` a few per second at most when nothing changes).
 - Suspend/resume and CPU hotplug: not exercised on hardware yet (the
   platform refuses CPU offlining; see docs).
 
-## Numbers still to measure (parameters)
+## Parameters
 
-The kit is built so these can be changed between runs without a rebuild:
-`min_interval_us` (1000: shortest time between two changes of a cluster's
-request; set from the measured vote-to-bandwidth reaction time and the cost
-of a write), `hold_ms` (100), `tick_kcyc` (3000 thousand cycles, ~1 ms),
-`task_tau_kcyc` (6000), `freq_map`, and `em_power` (only its top step,
-2400 mW, is measured; 600 and 1200 mW are placeholders).
+All can be changed between runs without a rebuild. From the measured PMP
+behaviour (0058; docs/pmp-memdemand.md, "Measured PMP behaviour"):
+`min_interval_us` 2000 (the PMP follows changes down to ~1 ms and needs
+~0.8 ms to full bandwidth), `e_hold_ms` 10 and `e_delay_us` 2000 (E
+cluster), `em_power` 800/1610/2280 mW (compute-bound cost of 7/7, 11/7,
+11/9). Still chosen rather than measured: `hold_ms` (100), `tick_kcyc`
+(3000 thousand cycles, ~1 ms), `task_tau_kcyc` (6000), `freq_map`.

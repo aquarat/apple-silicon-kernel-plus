@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| patches | `0054-soc-apple-cpu-memvote-Add-an-event-driven-engine-and.patch`, `0055-soc-apple-cpu-memvote-Add-mode-task-following-each-t.patch`; core hooks 0050-0053 ([pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md)); hints 0056 ([pmp-memdemand-hints.md](pmp-memdemand-hints.md)); energy model 0057 ([pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md)) |
+| patches | `0054-soc-apple-cpu-memvote-Add-an-event-driven-engine-and.patch`, `0055-soc-apple-cpu-memvote-Add-mode-task-following-each-t.patch`; core hooks 0050-0053 ([pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md)); hints 0056 ([pmp-memdemand-hints.md](pmp-memdemand-hints.md)); energy model 0057 ([pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md)); measured timing, E-cluster handling and power, `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` ([below](#measured-pmp-behaviour-0058)) |
 | config | none new: `APPLE_CPU_MEMVOTE=m` selects the hidden `SCHED_MEM_DEMAND` |
 | builds on | 0030-0034 ([pmp-fabric-dram-requests.md](pmp-fabric-dram-requests.md)), 0045-0049 ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)) |
 | default | unchanged: `mode=auto`, `hint=0`, `em=0`; the engine is not armed |
@@ -26,6 +26,81 @@ same module and four more policies, all switchable at run time:
 | energy model | `em=1`, any mode | fabric/DRAM power of the requests added to the CPU energy model | 0057 |
 
 `mode=off` and `mode=force` stay for A/B measurements.
+
+### Measured PMP behaviour (0058)
+
+Measured on an M1 Max (t6001, a 14"/16" MacBook Pro with the PMP running)
+with a lab module that writes the CPU clusters' slots and polls the PMGR
+fabric and DRAM-controller state registers and the PMP's DVFS state, plus
+single-thread streaming at 10 us resolution and SMC system power:
+
+- **Tick:** the PMP reads the slots on a ~228 us tick. From the completion
+  of a write, the first state change comes after 146-377 us (evenly
+  spread). On a raise the fabric reaches its level ~300 us after the write
+  (median) and the DRAM controller ~620 us (~470 us if it changed within
+  the last ~20 ms); single-thread bandwidth reaches 50 % of its gain after
+  ~0.33 ms and 90 % after ~0.8 ms (p99 0.92 ms). A release takes effect
+  after ~0.6 ms. The PMP has no hysteresis.
+- **Granularity:** it follows changes down to ~1 ms apart. At 0.5 ms the
+  release never completes; faster, it samples the slot at random phases,
+  and the DRAM controller is in transition 15-49 % of the time; each DRAM
+  controller switch briefly cuts bandwidth. Hence `min_interval_us` = 2000
+  (0058; was 1000): every level is held for more than twice its time to full
+  bandwidth, the transition time at the limit is halved, and a request
+  still rises within 2 ms of a drop, which can only happen `hold_ms` after
+  the demand ended. Votes per context switch would be pointless and
+  harmful; the engine never does that.
+- **Cost of a write:** 0.3-0.5 us back to back, ~0.9-1.1 us isolated
+  (non-posted store), reads 0.3-0.7 us.
+- **Gating by cluster power:** the PMP applies a cluster's request only
+  while that cluster is out of cluster power-down; it re-applies it
+  135-364 us after the cluster wakes. The fabric and DRAM clocks are shared:
+  any awake cluster's request gives every cluster the bandwidth. (0034's
+  reading that "each cluster needs its own vote" was this gating: the other
+  cluster was asleep.) So a held P-cluster request costs nothing measurable
+  at idle (+0.11 / +0.03 W), and Linux need not withdraw it when the cluster
+  idles; but the E cluster wakes for housekeeping so often that a held E
+  request costs **+0.47 W** at idle.
+- **Levels:** of a request word, only FAB0 (0, 1, >= 2: fabric 3, 7, 11)
+  and DCS (<= 2, >= 3: DRAM controller 7, 9; 9 forces fabric >= 7) have a
+  visible effect; FAB1-3 and SOC do nothing from a CPU slot; slots combine
+  as a per-field maximum. The provider's steps (0033) reach 7/7, 11/7 and
+  11/9, which the policies use through `bw_kbps`, `freq_map` and
+  `hint_kbps`; nothing relies on the inert fields.
+
+| state (fabric / DRAM ctrl) | 1 thread copy GB/s | 10 threads triad GB/s | idle W | sha256 x10 W | STREAM 10 threads W | J/GB (system) |
+|---|---|---|---|---|---|---|
+| 3 / 7 (no request) | 25 | 67 | | | | 0.287 |
+| 7 / 7 (up to 64 GB/s) | 70 | 127 | +0.17 | +0.80 | +3.65 | 0.181 |
+| 11 / 7 (up to 128 GB/s) | 80 | 136 | +0.36 | +1.61 | +4.81 | 0.178 |
+| 7 / 9 (DCS only; = PMP not running) | 52 | 135 | +0.29 | +1.50 | +5.96 | 0.186 |
+| 11 / 9 (above 128 GB/s; the default request) | 76 | 161 | +0.50 | +2.28 | +7.72 | 0.168 |
+
+Power deltas are against no request in the same round, with all three
+CPU slots asking. For memory-bound work 11/9 has the lowest energy per
+byte, so `bw_kbps` and `hint_kbps` stay at 200 GB/s; a graded `freq_map`
+saves power only where the cluster cannot use the bandwidth. For
+compute-bound work every raised level is pure cost, which is why requests
+must follow memory demand.
+
+**Efficiency clusters (0058).** For clusters with less CPU capacity than
+the biggest one (the E cluster; two on t6002):
+- the engine's sources drop the request `e_hold_ms` (10) after it stopped
+  being wanted, instead of `hold_ms` (100): about when the PMP drops a
+  P cluster's request after it idles (6-11 ms median), so an E request does
+  not stay applied across the next housekeeping wakes;
+- `mode=cpufreq` and `mode=task` raise it only after it has been wanted for
+  `e_delay_us` (2000): a shorter housekeeping burst would gain at most ~1 ms
+  of bandwidth (the raise itself takes ~0.8 ms) for a request each later
+  wake re-applies;
+- hints rise at once (the owner's word) but use the short hold;
+- `mode=auto` keeps 0034's behaviour unless `auto_e_hold=1`, which gives it
+  `e_hold_ms` too; it already needs a CPU busy for half of a 10 ms period
+  before it asks, so housekeeping rarely triggers it. Whether to turn it
+  on is for the A/B (idle power with `auto` against `auto` +
+  `auto_e_hold=1`).
+
+`vote_stats` marks these clusters (`little 1`).
 
 ### mode=cpufreq (policy 1)
 
@@ -81,7 +156,7 @@ same module and four more policies, all switchable at run time:
   `icc_set_bw()`, which sleeps (the interconnect core's mutex; the request
   layer then writes the dashboard with non-posted stores under a spinlock,
   0031). Nothing writes MMIO from a context switch or an interrupt.
-- A higher request goes out at once, or `min_interval_us` (1000) after the
+- A higher request goes out at once, or `min_interval_us` (2000) after the
   source's previous change; a lower one when the source has wanted less for
   `hold_ms` (100, shared with the sampled policy). While a request is held
   the kthread looks again every `hold_ms`; the atomic side never kicks it
@@ -118,7 +193,7 @@ same module and four more policies, all switchable at run time:
 is unchanged):
 
 ```
-cluster1 cpus 2-5 khz 3228000 ref_khz 3228000 nbound 1 nhinted 0 kbps 200000000 slot_writes 4 ms_voted 2950 auto_kbps 0
+cluster1 cpus 2-5 khz 3228000 ref_khz 3228000 nbound 1 nhinted 0 kbps 200000000 slot_writes 4 ms_voted 2950 auto_kbps 0 little 0
 cluster1 fast want 200000000 kbps 200000000 changes 4 ups 2 ms_held 2950
 cluster1 hint want 0 kbps 0 changes 0 ups 0 ms_held 0
 engine mode 4 armed 0x2 wanted 0x2 pmp 1 ms 3010 ticks 9120 switches 25411 kicks 2 worker_runs 37 em_updates 0
@@ -144,15 +219,20 @@ All under `/sys/module/apple_cpu_memvote/parameters/`, writable at run time:
 | `hold_ms`, `mpkc`, `busy_pct`, `freq_pct`, `min_cpus`, `bw_kbps` | 100, 10, 50, 60, 1, 200000000 | auto, cpufreq, task (busy_pct: auto, cpufreq) | 0034's thresholds, shared |
 | `period_ms` | 10 | auto | 0034's sampling period |
 | `tick_kcyc` | 3000 | cpufreq, task | thousand cycles per tick |
-| `min_interval_us` | 1000 | cpufreq, task, hints | shortest time between two changes of a cluster's request per source |
+| `min_interval_us` | 2000 (0058; 1000 before) | cpufreq, task, hints | shortest time between two changes of a cluster's request per source |
+| `e_hold_ms` | 10 (0058) | cpufreq, task, hints; auto with `auto_e_hold=1` | `hold_ms` of efficiency clusters |
+| `e_delay_us` | 2000 (0058) | cpufreq, task | an efficiency cluster asks only after wanting bandwidth this long |
+| `auto_e_hold` | 0 (0058) | auto | 1: `mode=auto` uses `e_hold_ms` for efficiency clusters |
 | `task_tau_kcyc` | 6000 | task | averaging length of a task's intensity |
 | `freq_map` | empty | cpufreq, task | `pct:kbps,...`; empty: `freq_pct`/`bw_kbps` |
 | `hint`, `hint_kbps`, `hint_cgroups`, `hint_pid` | 0, 200000000 | hints | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
 | `em`, `em_model`, `em_power`, `em_interval_ms` | 0, static | energy model | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
 
-`min_interval_us`, `hold_ms`, `tick_kcyc` and `freq_map` are meant to be set
-from the measured PMP reaction time (vote to fabric/DRAM state to
-bandwidth) and the cost of a vote write, which are not measured yet.
+`min_interval_us`, `e_hold_ms` and `e_delay_us` follow from the measured
+PMP timing (0058, above). `hold_ms`, `tick_kcyc`, `task_tau_kcyc` and
+`freq_map` are still chosen, not measured: with P-cluster requests free at
+idle (the PMP drops them when the cluster sleeps), `hold_ms` mainly decides
+how long a request outlives memory-bound phases under compute load.
 
 ## Why
 
@@ -164,8 +244,9 @@ bandwidth), and every 10 ms it wakes a CPU to look. A request tied to
 the frequency decision is the usual pattern on other SoCs (Qualcomm's
 memlat, MediaTek's DVFSRC with CPU OPP bandwidth), and a per-task
 intensity lets the request move with the task. Holding a request all the
-time is not an option: it costs about 2.4 W under compute-bound load on an
-M1 Max.
+time is not an option: under compute-bound load on an M1 Max it costs
+0.8-2.3 W by level (0058's measurements), and an E-cluster request held at
+idle 0.47 W.
 
 ## Design choices and alternatives
 
@@ -192,6 +273,8 @@ M1 Max.
 
 - Defaults: none. No probe, counter, static key or work runs; the module
   is 0034 plus an idle kthread.
+- A dashboard write costs 0.3-1.1 us (measured); with `min_interval_us`
+  there are at most 500 per second per cluster and source.
 - `mode=cpufreq`: one PMU interrupt per ~1 ms of busy CPU time per CPU,
   a probe on `cpu_idle` (a few atomics at idle entry) and on
   `cpu_frequency`; kthread wake-ups only on rises and every `hold_ms` while
@@ -220,9 +303,12 @@ The hardware test plan is [tests/pmp-memdemand/README.md](../tests/pmp-memdemand
 - Not run on hardware. Things to watch: requests that stay up on idle or
   compute-bound load, flapping (`slot_writes`), the cost per context switch
   in `mode=task`, the kthread's wake-up rate.
-- The PMP's reaction time to a request and the cost of a write are not
-  measured; `min_interval_us`, `hold_ms`, `tick_kcyc` and `freq_map`
-  defaults are guesses within the sampled policy's known-good range.
+- The PMP's timing, levels and power were measured on one M1 Max (t6001,
+  one PMP firmware); M1 Pro and M1 Ultra may differ. `hold_ms`,
+  `tick_kcyc`, `task_tau_kcyc` and `freq_map` remain choices within the
+  sampled policy's known-good range.
+- The energy model charges each asking cluster the full cost of a state
+  that all clusters share; with several clusters asking it over-counts.
 - Only running tasks count in `mode=task`.
 - The memory measure is 0034's L1D load misses per 1000 cycles, which
   L2-resident working sets also trigger.

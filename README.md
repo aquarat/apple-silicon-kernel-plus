@@ -71,7 +71,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 | NVMe in Thunderbolt enclosures | 0010-0015 | `pcie-apple-apciec`: PCIe tunnels on M1 Pro/Max/Ultra and the M1 Mac mini | [thunderbolt-pcie-apciec.md](docs/thunderbolt-pcie-apciec.md) |
 | Thunderbolt networking | 0020-0027 | flow control, coherent DMA, a lost wakeup, an Rx page pool, per-machine UIDs, forwarding TSO packets across a bridge, TSO with a lowered MSS: about 3 to 21 Gb/s | [thunderbolt-net.md](docs/thunderbolt-net.md), [thunderbolt-net-tso-forwarding.md](docs/thunderbolt-net-tso-forwarding.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
-| power management (PMP) | 0030-0037, 0045-0057 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); request policies (untested) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md) |
+| power management (PMP) | 0030-0037, 0045-0058 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); request policies (untested) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md) |
 | btrfs fs-verity | 0040 | backport of mainline `254e15591ee4`: btrfs verified a whole folio when only part of it had been read, so with 4K blocks in 16K pages every fs-verity file (containerd's image blobs, for one) logged false `FILE CORRUPTED` errors; reads were not affected | [btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
 | config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
@@ -106,7 +106,7 @@ memory-bound work. Patches 0030-0037 fix both:
   0036 sets while the GPU driver is bound (setting it before the GPU
   firmware boots hung an M1 Max); 0035 is its binding. GPU mat-vec bf16
   on an M1 Max: 191 to 263 GB/s (237 with the PMP not running).
-- **0050-0057, more request policies (not yet run on hardware).**
+- **0050-0058, more request policies (not yet run on hardware).**
   `apple-cpu-memvote` can also decide with the CPU frequency every ~1 ms
   (`mode=cpufreq`), follow each task's own memory intensity across
   clusters (`mode=task`), take hints from user space for processes and

@@ -6,7 +6,7 @@
 | config | `INTERCONNECT_APPLE_PMP=y`, `APPLE_CPU_MEMVOTE=m` (`packages/kernel/configs/plus-aarch64.config`) |
 | also | `apple-ave` 0.99.6-3: the encoder's PMP vote goes through the provider (`pmp_icc=1`), see [apple-ave.md](apple-ave.md) |
 | pull requests | #18 (the series and its review rounds), #19 (kernel `BUILDID` `plus4`) |
-| follow-up | 0035-0037, reporting the GPU to the PMP (#20): [pmp-gpu-report.md](pmp-gpu-report.md); 0045-0049, t6002 and t8112: [pmp-t6002-t8112.md](pmp-t6002-t8112.md); 0050-0057, more request policies (cpufreq, task, hints, energy model): [pmp-memdemand.md](pmp-memdemand.md) |
+| follow-up | 0035-0037, reporting the GPU to the PMP (#20): [pmp-gpu-report.md](pmp-gpu-report.md); 0045-0049, t6002 and t8112: [pmp-t6002-t8112.md](pmp-t6002-t8112.md); 0050-0058, more request policies (cpufreq, task, hints, energy model): [pmp-memdemand.md](pmp-memdemand.md) |
 | 7.3.4 | rebased unchanged in #21; retested there ([kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md#tests-m1-max-laptop-t6001-pmp-running)) |
 
 ## What it does

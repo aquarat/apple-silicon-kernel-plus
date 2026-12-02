@@ -71,13 +71,14 @@ the macOS restore images, using the slot numbering documented by the AVE
 project (above); no Apple data is in the patches or in this repository
 ([docs/pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md)).
 
-`0050`-`0057` (request policies for the CPU clusters) are this project's
+`0050`-`0058` (request policies for the CPU clusters) are this project's
 work, under the licences of the files they change: the core hooks
 (`0050`-`0053`) those of the scheduler, perf and energy-model files they
 touch (GPL-2.0), the new `apple-cpu-memvote` files `GPL-2.0-only OR MIT`
 like 0034.
 They use Asahi's CPU PMU events and the request interface of 0031-0033;
-no Apple code or data. The test kit (`tests/pmp-memdemand/`) is
+no Apple code or data. 0058's timing, level and power figures come from
+black-box measurement on Linux. The test kit (`tests/pmp-memdemand/`) is
 `GPL-2.0-only`.
 
 ## apple-avd

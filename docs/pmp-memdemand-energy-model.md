@@ -2,18 +2,18 @@
 
 | | |
 |---|---|
-| patch | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` (needs 0053) |
+| patch | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` (needs 0053); measured defaults in `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` |
 | switch | `em=1` (default 0), in any `mode` |
 | parameters | `em_model` (`static`), `em_power`, `em_interval_ms` (200) |
-| status | compile-tested; power table mostly **placeholders** |
+| status | compile-tested; power table measured on an M1 Max (t6001) |
 
 ## What it does
 
 Energy-aware scheduling (EAS) chooses CPUs by the energy model (EM) of
 each cluster, which on Apple silicon comes from the device tree's
 `opp-microwatt` values: CPU power only. A cluster's bandwidth request costs
-fabric and DRAM power on top (about 2.4 W for the top step under
-compute-bound load on an M1 Max). With `em=1` the driver adds that power to
+fabric and DRAM power on top (0.8-2.3 W by level under compute-bound load
+on an M1 Max). With `em=1` the driver adds that power to
 each cluster's EM through the runtime EM interface
 (`em_table_alloc()`, `em_dev_compute_costs()`,
 `em_dev_update_perf_domain()`), so EAS can weigh a slow core without a
@@ -40,17 +40,29 @@ written"). Which states pay:
   own request. `em_interval_ms` limits how often a cluster's EM changes.
 
 `em_power` is the power table, `kbps:mW,...` ascending: a request up to
-`kbps` costs `mW` for the whole cluster. Default
-`64000000:600,128000000:1200,4294967295:2400`:
+`kbps` costs `mW` for the whole cluster. Default (0058)
+`64000000:800,128000000:1610,4294967295:2280`:
 
-| step | provider request (0033) | mW | source |
-|---|---|---|---|
-| up to 64 GB/s | fabric 1 | 600 | **placeholder** |
-| up to 128 GB/s | fabric 2 | 1200 | **placeholder** |
-| above | fabric 3 + DRAM controller 3 | 2400 | measured: system power with one cluster's request held under sha256 on 10 threads, M1 Max (+2.4 W) |
+| step | provider request (0033) | resulting state (fabric-ps / dcs-ps) | mW | measured cost, idle / sha256 x10 / STREAM 10 threads |
+|---|---|---|---|---|
+| none | | 3 / 7 | 0 | |
+| up to 64 GB/s | fabric 1 | 7 / 7 | 800 | +0.17 / **+0.80** / +3.65 W |
+| up to 128 GB/s | fabric 2 | 11 / 7 | 1610 | +0.36 / **+1.61** / +4.81 W |
+| above | fabric 3 + DCS 3 | 11 / 9 | 2280 | +0.50 / **+2.28** / +7.72 W |
 
-The measurement of the lower steps (and of the top step on M1 Pro) is
-pending; set them with `echo ... > /sys/module/apple_cpu_memvote/parameters/em_power`.
+Measured on an M1 Max (t6001) with the PMP running: SMC total system
+power with the same request in all three CPU clusters' slots against no
+request, paired 30 s windows, means of 4 pairs (sha256) and 5-6 pairs
+(idle, STREAM). The table uses the compute-bound column: there the request
+buys nothing, so the delta is the price of the fabric/DRAM state itself;
+under STREAM most of the delta is the extra traffic the state allows (the
+energy per byte falls from 0.287 J/GB with no request to 0.168 at 11/9).
+7/9 (DCS 3 alone: +1.50 W under sha256) is not a provider step. The fabric
+and DRAM clocks are shared by all clusters, so the table is the cost of a
+state, charged to each cluster that asks for it; with several clusters
+asking, the model over-counts. Other SoCs (M1 Pro, M1 Ultra) are not
+measured; set their numbers with
+`echo ... > /sys/module/apple_cpu_memvote/parameters/em_power`.
 
 Hint requests are not modelled: they follow tasks, not frequencies.
 

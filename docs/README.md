@@ -71,6 +71,7 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0055-soc-apple-cpu-memvote-Add-mode-task-following-each-t.patch` | PMP: `mode=task`, per-task demand | [pmp-memdemand.md](pmp-memdemand.md) |
 | `0056-soc-apple-cpu-memvote-Let-user-space-mark-tasks-and-.patch` | PMP: user-space hints (`hint=1`) | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
 | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` | PMP: fabric/DRAM power in the energy model (`em=1`) | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
+| `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` | PMP: measured timing, E-cluster handling and power defaults | [pmp-memdemand.md](pmp-memdemand.md#measured-pmp-behaviour-0058) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)

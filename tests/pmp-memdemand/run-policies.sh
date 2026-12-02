@@ -86,7 +86,7 @@ mkdir -p "$out"
 } > "$out/setup.txt"
 
 # Restore the parameters at the end
-names="mode hint em em_model freq_map hint_kbps period_ms hold_ms busy_pct freq_pct mpkc min_cpus bw_kbps tick_kcyc min_interval_us task_tau_kcyc em_power em_interval_ms"
+names="mode hint em em_model freq_map hint_kbps period_ms hold_ms busy_pct freq_pct mpkc min_cpus bw_kbps tick_kcyc min_interval_us task_tau_kcyc em_power em_interval_ms e_hold_ms e_delay_us auto_e_hold"
 declare -A saved
 for k in $names; do [ -r "$P/$k" ] && saved[$k]=$(cat "$P/$k"); done
 restore() {
@@ -101,6 +101,7 @@ setp() { # name value
 
 apply_policy() { # params...
 	setp em 0; setp hint 0; setp em_model static; setp freq_map ""
+	if [ -w "$P/auto_e_hold" ]; then setp auto_e_hold 0; fi
 	echo clear > $P/hint_cgroups
 	setp mode auto
 	for kv in "$@"; do

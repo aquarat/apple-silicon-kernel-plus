@@ -13,6 +13,10 @@ With `hint=1`, a cluster asks for `hint_kbps` while one of its CPUs runs a
 task that user space marked memory-bound: from the moment the task is
 switched in, without the PMU gates (the hint is the owner's word, like
 uclamp), until `hold_ms` after the last such task stopped running there.
+On an efficiency (E) cluster the request is dropped `e_hold_ms` (10) after
+the last hinted task left (0058): the PMP re-applies a held request at
+every wake of its cluster, and the E cluster wakes for housekeeping often
+enough that a held E request costs ~0.5 W at idle.
 It is its own request per cluster (the provider keeps the largest), so it
 adds to whatever `mode` does; `mode=off hint=1` votes for hinted tasks
 only.

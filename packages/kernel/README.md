@@ -279,7 +279,7 @@ On t6002 and t8112 the provider only registers when m1n1 started the PMP,
 so machines with Fedora's device trees see no change. t6000/t6001 device
 trees are byte-identical to before.
 
-### Policies for the CPU clusters' PMP requests, patches 0050-0057
+### Policies for the CPU clusters' PMP requests, patches 0050-0058
 
 `apple-cpu-memvote` gets four more policies, each switchable at run time
 under `/sys/module/apple_cpu_memvote/parameters/`; the defaults
@@ -307,9 +307,17 @@ Compile-tested only; the hardware test kit is
   their cluster ask while they run, in any mode
   ([docs/pmp-memdemand-hints.md](../../docs/pmp-memdemand-hints.md));
 - 0057: `em=1`: the fabric/DRAM power of the requests is added to the CPU
-  clusters' energy model for EAS (`em_power`; only the top step, 2.4 W, is
-  measured)
-  ([docs/pmp-memdemand-energy-model.md](../../docs/pmp-memdemand-energy-model.md)).
+  clusters' energy model for EAS (`em_power`)
+  ([docs/pmp-memdemand-energy-model.md](../../docs/pmp-memdemand-energy-model.md));
+- 0058: defaults from measurements of the PMP on an M1 Max: it reads the
+  slots every ~228 us, gives full bandwidth ~0.8 ms after a request and
+  follows changes down to ~1 ms apart (`min_interval_us` 1000 -> 2000);
+  it applies a cluster's request only while that cluster is powered, so a
+  held E-cluster request costs ~0.5 W at idle (shorter `e_hold_ms` and a
+  `e_delay_us` before an E request; `mode=auto` unchanged unless
+  `auto_e_hold=1`); `em_power` is the measured cost per level (0.8, 1.6,
+  2.3 W). Measured numbers in
+  [docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#measured-pmp-behaviour-0058).
 
 ### Backports from mainline, patch 0040
 
