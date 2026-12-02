@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
-Name:           apple-ane-lab
+Name:           apple-ane
 Version:        0.5.14.1
 Release:        1%{?dist}
 Summary:        Experimental M1 Max Neural Engine module sources
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
 Source0:        %{name}-%{version}.tar.xz
-ExclusiveArch:  aarch64
+BuildArch:      noarch
 Requires:       dkms
 
 %description
@@ -22,15 +22,17 @@ or load a module or change any boot files.
 # The module is built against the operator-selected kernel.
 
 %install
-install -d %{buildroot}%{_usrsrc}/%{name}-%{version}
-cp -a driver/. %{buildroot}%{_usrsrc}/%{name}-%{version}/
-install -pm0644 dkms.conf %{buildroot}%{_usrsrc}/%{name}-%{version}/
+src=%{buildroot}%{_usrsrc}/apple-ane-lab-%{version}
+install -d "$src"
+cp -a driver/. "$src/"
+chmod -R u=rwX,go=rX "$src"
+install -pm0644 dkms.conf "$src/"
 cp -p driver/LICENSE LICENSE.omarchy-ane
 
 %files
 %doc README.md
 %license LICENSE LICENSE.omarchy-ane
-%{_usrsrc}/%{name}-%{version}
+%{_usrsrc}/apple-ane-lab-%{version}
 
 %changelog
 * Wed Dec 02 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.1-1

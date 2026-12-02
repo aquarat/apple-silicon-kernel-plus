@@ -88,7 +88,7 @@ zram access times and block state, zstd as zswap's default
 | `apple-silicon-thunderbolt` | `61-thunderbolt-net-threaded.rules` | [thunderbolt-net.md](thunderbolt-net.md) |
 | `dkms-apple-avd` | `packages/apple-avd/patches/0001-0005` | [apple-avd-fixes.md](apple-avd-fixes.md) |
 | `apple-ave`, `dkms-apple-ave` | vendored driver and overlays, firmware tool, the PMP interconnect vote | [apple-ave.md](apple-ave.md) |
-| `apple-ane-lab` | source-only M1 Max ANE lab module and disabled DT resources | [apple-ane-lab.md](apple-ane-lab.md), [ane-device-tree.md](ane-device-tree.md) |
+| `apple-ane` | source-only M1 Max ANE lab module and disabled DT resources | [apple-ane-lab.md](apple-ane-lab.md), [ane-device-tree.md](ane-device-tree.md) |
 | `mesa-honeykrisp-plus` | a pinned Mesa branch, `honeykrisp-plus` (no patch files): 16-bit varyings (were patches 0001-0002) | [honeykrisp-16bit-varyings.md](honeykrisp-16bit-varyings.md) |
 | `mesa-honeykrisp-plus` | `honeykrisp-plus`: dma-buf import failure instead of abort | [honeykrisp-dma-buf-import-failure.md](honeykrisp-dma-buf-import-failure.md) |
 | `mesa-honeykrisp-plus` | `honeykrisp-plus`: colour rasterization-order attachment access | [honeykrisp-ordered-attachment-access.md](honeykrisp-ordered-attachment-access.md) |

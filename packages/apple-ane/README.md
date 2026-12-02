@@ -17,7 +17,7 @@ For an SRPM and source-only binary RPM, from the repository root:
 
 ```sh
 scripts/make-srpm.sh apple-ane "$out"
-rpmbuild --rebuild "$out"/apple-ane-lab-*.src.rpm
+rpmbuild --rebuild "$out"/apple-ane-0*.src.rpm
 ```
 
 The RPM has no scriptlets. Its DKMS source name/version is
