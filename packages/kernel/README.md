@@ -271,9 +271,12 @@ Switches for power A/B tests, and two boost fixes; how to use them:
 
 - 0041: `cpuidle-apple`'s power-down state ("CPU PD") takes its target
   residency and exit latency from `cpuidle_apple.pd_residency_us`
-  (default 10000) and `cpuidle_apple.pd_exit_latency_us` (default 10),
-  on the command line or written at run time in
-  `/sys/module/cpuidle_apple/parameters/`. Defaults unchanged.
+  (default 1000; the driver had 10000) and
+  `cpuidle_apple.pd_exit_latency_us` (default 10), on the command line or
+  written at run time in `/sys/module/cpuidle_apple/parameters/`. The
+  lower residency saved power at idle, under light load and with
+  per-CPU timers on an M1 Max, for tens of microseconds of wakeup latency;
+  `pd_residency_us=10000` restores the old value.
   [docs/cpuidle-apple-pd-residency.md](../../docs/cpuidle-apple-pd-residency.md).
 - 0042: writing `boost=0` after `boost=1` left `cpuinfo_max_freq` and
   `scaling_max_freq` at the highest boost frequency (3228000 instead of

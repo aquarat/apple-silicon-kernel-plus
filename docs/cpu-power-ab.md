@@ -3,8 +3,12 @@
 Since `7.3.4` with patches 0041-0043, every CPU power option this project
 is evaluating can be switched on a running kernel or on the kernel command
 line, without a rebuild. The defaults are those of earlier builds, except
-the scheduler's capacity reference frequency (0043), which is a fix and
-changes nothing measurable while boost is off.
+two:
+
+- the power-down idle state's target residency (0041) is 1000 us instead
+  of 10000 us, after the A/B [below](#results);
+- the scheduler's capacity reference frequency (0043), which is a fix and
+  changes nothing measurable while boost is off.
 
 Documents of the patches:
 [cpuidle-apple-pd-residency.md](cpuidle-apple-pd-residency.md) (0041),
@@ -14,7 +18,7 @@ Documents of the patches:
 
 | what | default | command line | at run time (as root) |
 |---|---|---|---|
-| power-down state target residency (0041) | 10000 us | `cpuidle_apple.pd_residency_us=1000` | `echo 1000 > /sys/module/cpuidle_apple/parameters/pd_residency_us` |
+| power-down state target residency (0041) | 1000 us (10000 before 0041) | `cpuidle_apple.pd_residency_us=10000` | `echo 10000 > /sys/module/cpuidle_apple/parameters/pd_residency_us` |
 | power-down state exit latency (0041) | 10 us | `cpuidle_apple.pd_exit_latency_us=20` | `echo 20 > /sys/module/cpuidle_apple/parameters/pd_exit_latency_us` |
 | cpuidle governor: menu or TEO (config) | menu | `cpuidle.governor=teo` | `echo teo > /sys/devices/system/cpu/cpuidle/current_governor` |
 | CPU boost frequencies (0042) | off | none | `echo 1 > /sys/devices/system/cpu/cpufreq/boost` |
@@ -102,8 +106,8 @@ performance-cluster policy under a single-threaded load, the load's
 throughput, and power. With boost on and 0043, the boost frequencies
 should appear in `time_in_state`.
 
-A minimal interleaved run for the residency (as root; restores the default
-at the end):
+A minimal interleaved run for the residency (as root; sets the default
+again at the end):
 
 ```sh
 P=/sys/module/cpuidle_apple/parameters/pd_residency_us
@@ -116,7 +120,7 @@ for i in 1 2 3; do
     grep -r . /sys/devices/system/cpu/cpu*/cpuidle/state*/{usage,time,above,below} > idle-$r-$i.end
   done
 done
-echo 10000 > $P
+echo 1000 > $P
 ```
 
 (Check that `power1` is the `Total System Power` channel on the machine
@@ -161,4 +165,18 @@ which is the kind of load the efficiency-core numbers come from.
 
 ## Results
 
-To be added after the hardware A/B.
+An M1 Max laptop (MacBook Pro 16", t6001, PMP running), a test build of
+7.3.4 with 0041-0043, on AC, desktop session idle, December 2026. The
+run-time switches were interleaved within one boot. Details and every
+condition are in the patches' documents.
+
+| switch | result | default |
+|---|---|---|
+| power-down residency (0041) | 1000 us against 10000 us: -0.13 ± 0.08 W at idle (4.32 -> 4.18 W), -0.12 ± 0.08 W with one thread waking every 2 ms, 4.4 instead of 7.8 W with a 5 ms timer on every CPU. Timer wakeups 9 -> 22 us at the median, 19 -> 79 us at p99, maximum 120 us. 3000 us loses the 2 ms case; 500 and 300 us equal 1000 within the noise ([details](cpuidle-apple-pd-residency.md#results)) | **1000 us** (was 10000) |
+| TEO governor | at 10000 us at most -0.09 ± 0.05 W at idle, nothing under the light or timer loads; at 1000 us the same as menu at 1000 us. It doubled the efficiency cores' idle entries under load | menu (unchanged) |
+| boost (0042, 0043) | boost 1 -> 0 restores 3036000; with boost on, schedutil ran a single thread at 3228 MHz 99.4-99.95% of the time: +6.2% throughput for +0.33 ± 0.21 W ([details](cpufreq-boost-limits.md#results)) | off (unchanged) |
+| lazy RCU, `rcu_nocbs=all`, `workqueue.power_efficient=1` | not measured yet (boot parameters) | off (unchanged) |
+
+With 1000 us the governor makes no measurable difference, so menu
+stays. Boost stays off: it buys single-thread speed at a proportional
+power cost, which is a choice for the machine's owner, not a default.

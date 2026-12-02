@@ -4,13 +4,13 @@ Date: Tue, 1 Dec 2026 23:57:52 +0000
 Subject: [PATCH] cpuidle: apple: Make the power-down state's timing tunable
 
 The power-down state ("CPU PD", deep WFI) has a fixed target residency of
-10 ms and an exit latency of 10 us. Whether 10 ms is the right break-even
-point has not been measured, and the idle statistics of an always-on M1 Max
-Mac Studio over 13 days suggest it is too long for the efficiency cores: they spent
-70% of their idle time in plain WFI, at about 1,400 wakeups per second
-and an average WFI stay of about 470 us, and 87% of their power-down
-entries were shorter than the 10 ms target (average 3.8 ms). The
-performance cores spent 6-8% of their idle time in WFI.
+10 ms and an exit latency of 10 us. The idle statistics of an always-on
+M1 Max Mac Studio over 13 days suggest 10 ms is too long for the
+efficiency cores: they spent 70% of their idle time in plain WFI, at
+about 1,400 wakeups per second and an average WFI stay of about 470 us,
+and 87% of their power-down entries were shorter than the 10 ms target
+(average 3.8 ms). The performance cores spent 6-8% of their idle time in
+WFI.
 
 Add two parameters, pd_residency_us and pd_exit_latency_us, so the
 values can be compared on hardware without rebuilding the kernel. They
@@ -22,16 +22,26 @@ again before cpuidle resumes, so no CPU is in the governor or reading the
 state while it changes, and the governors restart their per-CPU
 statistics from the new values. The usage counters in sysfs are kept.
 
-The defaults are unchanged.
+Lower the default target residency to 1 ms. On an M1 Max laptop
+(t6001, on AC, menu governor), interleaved against 10 ms over four
+rounds, 1 ms used:
+  - 0.13 W less at desktop idle (4.32 -> 4.18 W), 0.12 W less with one
+    thread waking every 2 ms, and 4.4 W instead of 7.8 W with a 5 ms
+    timer on every CPU, where 10 ms kept every core out of power-down;
+  - for timer wakeups 13 us more at the median (9 -> 22 us) and 60 us
+    more at p99 (19 -> 79 us), maximum 120 us.
+3 ms lost the saving under the 2 ms load; 0.5 ms was equal to 1 ms
+within the noise. pd_residency_us=10000 restores the old value. The exit
+latency stays 10 us.
 
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- drivers/cpuidle/cpuidle-apple.c | 127 +++++++++++++++++++++++++++++++-
- 1 file changed, 124 insertions(+), 3 deletions(-)
+ drivers/cpuidle/cpuidle-apple.c | 131 +++++++++++++++++++++++++++++++-
+ 1 file changed, 128 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/cpuidle/cpuidle-apple.c b/drivers/cpuidle/cpuidle-apple.c
-index 3d2b804..a1ba43a 100644
+index 3d2b804..149ad0d 100644
 --- a/drivers/cpuidle/cpuidle-apple.c
 +++ b/drivers/cpuidle/cpuidle-apple.c
 @@ -5,9 +5,13 @@
@@ -48,7 +58,7 @@ index 3d2b804..a1ba43a 100644
  #include <linux/platform_device.h>
  #include <linux/of.h>
  #include <asm/cpuidle.h>
-@@ -18,6 +22,18 @@ enum idle_state {
+@@ -18,6 +22,22 @@ enum idle_state {
  	STATE_COUNT
  };
  
@@ -57,8 +67,12 @@ index 3d2b804..a1ba43a 100644
 + * with cpuidle_apple.pd_residency_us= and cpuidle_apple.pd_exit_latency_us=
 + * on the command line, and changed at run time through
 + * /sys/module/cpuidle_apple/parameters/.
++ *
++ * The residency was 10000 us before. 1000 us saved power on an M1 Max at
++ * idle, under light periodic load and with per-CPU timers, for about 13 us
++ * more median wakeup latency; pd_residency_us=10000 restores the old value.
 + */
-+#define APPLE_PD_RESIDENCY_US		10000
++#define APPLE_PD_RESIDENCY_US		1000
 +#define APPLE_PD_EXIT_LATENCY_US	10
 +/* WFI's exit latency and target residency are 1 us; stay above them. */
 +#define APPLE_PD_US_MIN			2
@@ -67,7 +81,7 @@ index 3d2b804..a1ba43a 100644
  asm(
  	".pushsection .cpuidle.text, \"ax\"\n"
  	".type apple_cpu_deep_wfi, @function\n"
-@@ -110,8 +126,8 @@ static struct cpuidle_driver apple_idle_driver = {
+@@ -110,8 +130,8 @@ static struct cpuidle_driver apple_idle_driver = {
  		[STATE_PWRDOWN] = {
  			.enter			= apple_enter_idle,
  			.enter_s2idle		= apple_enter_idle,
@@ -78,7 +92,7 @@ index 3d2b804..a1ba43a 100644
  			.power_usage            = 0,
  			.name			= "CPU PD",
  			.desc			= "CPU/cluster powered down",
-@@ -122,9 +138,114 @@ static struct cpuidle_driver apple_idle_driver = {
+@@ -122,9 +142,114 @@ static struct cpuidle_driver apple_idle_driver = {
  	.state_count = STATE_COUNT,
  };
  
@@ -167,7 +181,7 @@ index 3d2b804..a1ba43a 100644
 +
 +module_param_cb(pd_residency_us, &apple_idle_pd_param_ops, &pd_residency_us, 0644);
 +MODULE_PARM_DESC(pd_residency_us,
-+		 "Target residency of the power-down state in us (default 10000)");
++		 "Target residency of the power-down state in us (default 1000)");
 +module_param_cb(pd_exit_latency_us, &apple_idle_pd_param_ops, &pd_exit_latency_us, 0644);
 +MODULE_PARM_DESC(pd_exit_latency_us,
 +		 "Exit latency of the power-down state in us (default 10)");

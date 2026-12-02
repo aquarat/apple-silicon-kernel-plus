@@ -119,13 +119,53 @@ merged upstream in any form as of December 2026 (mainline
   cores of the cluster are busy.
 - `echo 0 > boost` afterwards: limits back to 3036000.
 
+## Results
+
+An M1 Max laptop (MacBook Pro 16", t6001), a test build of 7.3.4 with
+0041-0043, schedutil on every policy, on AC, desktop session idle.
+
+**0042: boost=0 restores the limit.** Performance policies (2 and 6):
+
+| step | `cpuinfo_max_freq` | `scaling_max_freq` |
+|---|---|---|
+| boot (boost 0) | 3036000 | 3036000 |
+| `echo 1 > boost` | 3228000 | 3228000 |
+| `echo 0 > boost` | **3036000** | **3036000** |
+
+The efficiency policy stayed at 2064000 throughout.
+
+**0043: capacity and boost residency.** `cpu_capacity` was 456 on the
+efficiency cores and 1024 on the performance cores, with boost on and
+off (the old reference gives about 485). One sha256 thread (openssl, 16 KiB blocks) pinned
+to CPU 2 for 20 s, boost off and on interleaved, three rounds, with
+`stats/time_in_state` of policy 2 over each run:
+
+| boost | time at 3228 MHz | throughput (MB/s) | system power (W) |
+|---|---|---|---|
+| off | 0% (100% at 3036 MHz or below) | 2310.1 ± 3.4 | 7.19 |
+| on | 99.4-99.95% (the rest at 3132 MHz) | 2453.5 ± 5.9 | 7.52 |
+
+With boost on, schedutil now runs the thread at the highest boost
+frequency: **+6.2% throughput** (3228/3036 = +6.3%) for **+0.33 ±
+0.21 W** (paired per round: +0.23, +0.38, +0.38 W), about the same
+energy per byte (321 against 326 MB per joule, whole system). Without
+0043, schedutil cannot choose them (Root cause above); a comparison
+boot without it was not run.
+
+Boost stays off by default: the extra speed costs proportionally more
+power, which is a choice for each machine.
+
+Not run: a boot with `arch_topology.capacity_ref_boost=0` (the expected
+result is that boost on never reaches 3132-3228 MHz under the same load),
+boost under multi-threaded load, and the M1 Pro latency-bound workload
+from the earlier A/B (Limitations).
+
 ## Tested
 
 - Compiled with this project's 16k configuration (the prep check and
   `scripts/kernel-build-check.sh`, `W=1` for the touched files).
-- Not yet run on hardware; the checks above and the A/B in
-  [cpu-power-ab.md](cpu-power-ab.md) are the plan, and their results go
-  here.
+- On an M1 Max laptop as above (boost toggled at run time several times
+  in one boot, no warnings).
 
 ## Limitations
 
