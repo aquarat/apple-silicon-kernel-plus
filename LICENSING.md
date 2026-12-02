@@ -63,6 +63,14 @@ bindings. The report bit comes from Apple's device trees (the ADTs of the
 restore image, read with m1n1's ADT parser, as Asahi's device trees are
 written) and the behaviour from measurement on Linux.
 
+`0045`-`0049` (the PMP on t6002 and t8112) are this project's work, under
+the licences of the files they change (`GPL-2.0-only OR MIT` for the
+drivers, `GPL-2.0+ OR MIT` for the device tree). Their slot numbers,
+dashboard ranges and report bit were read from Apple's device trees in
+the macOS restore images, using the slot numbering documented by the AVE
+project (above); no Apple data is in the patches or in this repository
+([docs/pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md)).
+
 ## apple-avd
 
 The driver is the Asahi Linux kernel tree's `drivers/media/platform/apple/avd`, as this project's kernel ships it:

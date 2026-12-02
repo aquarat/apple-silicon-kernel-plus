@@ -6,7 +6,7 @@
 | config | `INTERCONNECT_APPLE_PMP=y`, `APPLE_CPU_MEMVOTE=m` (`packages/kernel/configs/plus-aarch64.config`) |
 | also | `apple-ave` 0.99.6-3: the encoder's PMP vote goes through the provider (`pmp_icc=1`), see [apple-ave.md](apple-ave.md) |
 | pull requests | #18 (the series and its review rounds), #19 (kernel `BUILDID` `plus4`) |
-| follow-up | 0035-0037, reporting the GPU to the PMP (#20): [pmp-gpu-report.md](pmp-gpu-report.md) |
+| follow-up | 0035-0037, reporting the GPU to the PMP (#20): [pmp-gpu-report.md](pmp-gpu-report.md); 0045-0049, t6002 and t8112: [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
 | 7.3.4 | rebased unchanged in #21; retested there ([kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md#tests-m1-max-laptop-t6001-pmp-running)) |
 
 ## What it does
@@ -183,7 +183,9 @@ on the 7.3.1 `plus3` base (PR #18 comments):
   GPU firmware starting (3 of 3); 0035-0037 (#20) report it once the GPU
   driver has bound instead ([pmp-gpu-report.md](pmp-gpu-report.md)).
 - t6002 (two dies' worth of clusters and agents), t8112 and t8103 get no
-  provider.
+  provider. 0045-0049 add t6002 (six clusters, compile-tested only) and
+  t8112's slots, without request levels, so still no provider there
+  ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)).
 - Only the first video encoder (AVE0) has a node; other agents (decoder,
   ISP, display, neural engine) are not described yet.
 - CPU hotplug paths are compile-tested only.
@@ -197,7 +199,9 @@ on the 7.3.1 `plus3` base (PR #18 comments):
 M1 Pro and M1 Max (t6000, t6001) with the PMP running. Machines without the
 PMP running: nothing is written, nothing is sampled. t6002, t8112, t8103:
 no provider, no change (0030 also fixes t6002's report entries). Tested on
-an M1 Max.
+an M1 Max. 0045-0049 add a provider for t6002 (only where m1n1 started the
+PMP; untested on hardware) and t8112's slots
+([pmp-t6002-t8112.md](pmp-t6002-t8112.md)).
 
 ## Upstream status and provenance
 

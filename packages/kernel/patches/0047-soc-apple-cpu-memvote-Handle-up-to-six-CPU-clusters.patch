@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:56:56 +0000
+Subject: [PATCH 47/49] soc: apple: cpu-memvote: Handle up to six CPU clusters
+
+t6002 joins two t6001 dies: each has an E cluster and two P clusters,
+so its cpu-map has cluster0-5, and topology_cluster_id() gives the
+second die's clusters ids 3-5. The driver stops at probe for a cluster
+id beyond its table ("cluster 3 unknown").
+
+Raise the table to six clusters and name the provider nodes of
+clusters 3-5. Only the size of the per-cluster table and the node
+names change: sampling, thresholds and requests are as before, and on
+t6000/t6001 (three clusters) the driver behaves as before. The
+provider does not describe t6002 yet; the next patch adds it.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/soc/apple/cpu-memvote.c   | 8 +++++---
+ include/linux/soc/apple/pmp-icc.h | 4 ++++
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
+index b4177d53b6f3..71fb2064f301 100644
+--- a/drivers/soc/apple/cpu-memvote.c
++++ b/drivers/soc/apple/cpu-memvote.c
+@@ -20,7 +20,7 @@
+  * (always request), for A/B measurements.
+  *
+  * The interconnect provider registers this device when it has the CPU
+- * clusters' nodes (t6000/t6001). Clusters come from the device tree's
++ * clusters' nodes (t6000/t6001/t6002). Clusters come from the device tree's
+  * cpu-map; CPU frequencies are read from cpufreq at each sample (a CPU
+  * without a policy yet never counts as memory-bound).
+  */
+@@ -40,7 +40,7 @@
+ #include <linux/soc/apple/pmp-report.h>
+ #include <linux/workqueue.h>
+ 
+-#define MEMVOTE_MAX_CLUSTERS	3
++#define MEMVOTE_MAX_CLUSTERS	6	/* t6002: E, P0, P1 on each of two dies */
+ 
+ /* Asahi's apple_m1_cpu_pmu event numbers */
+ #define M1_PMU_CORE_ACTIVE_CYCLE	0x02
+@@ -133,6 +133,7 @@ struct memvote {
+ 
+ static const char * const memvote_nodes[MEMVOTE_MAX_CLUSTERS] = {
+ 	APPLE_PMP_ICC_CPU_CLUSTER0, APPLE_PMP_ICC_CPU_CLUSTER1, APPLE_PMP_ICC_CPU_CLUSTER2,
++	APPLE_PMP_ICC_CPU_CLUSTER3, APPLE_PMP_ICC_CPU_CLUSTER4, APPLE_PMP_ICC_CPU_CLUSTER5,
+ };
+ 
+ static void memvote_set(struct memvote *mv, struct memvote_cluster *c, bool high)
+@@ -383,7 +384,8 @@ static int memvote_probe(struct platform_device *pdev)
+ 
+ 	/*
+ 	 * Clusters from the device tree's cpu-map (cluster0 = E, cluster1/2 =
+-	 * the P clusters on t6000/t6001, the order of their request slots), so
++	 * the P clusters on t6000/t6001; on t6002 cluster3-5 are the second
++	 * die's E and P clusters; the provider has a node per cluster), so
+ 	 * CPUs that are offline now still map to the right cluster and no
+ 	 * cpufreq policy is needed yet.
+ 	 */
+diff --git a/include/linux/soc/apple/pmp-icc.h b/include/linux/soc/apple/pmp-icc.h
+index 54597037dcb9..c679bde814c1 100644
+--- a/include/linux/soc/apple/pmp-icc.h
++++ b/include/linux/soc/apple/pmp-icc.h
+@@ -11,6 +11,10 @@
+ #define APPLE_PMP_ICC_CPU_CLUSTER0	"apple-pmp-cpu-cluster0"
+ #define APPLE_PMP_ICC_CPU_CLUSTER1	"apple-pmp-cpu-cluster1"
+ #define APPLE_PMP_ICC_CPU_CLUSTER2	"apple-pmp-cpu-cluster2"
++/* t6002: the second die's E and P clusters */
++#define APPLE_PMP_ICC_CPU_CLUSTER3	"apple-pmp-cpu-cluster3"
++#define APPLE_PMP_ICC_CPU_CLUSTER4	"apple-pmp-cpu-cluster4"
++#define APPLE_PMP_ICC_CPU_CLUSTER5	"apple-pmp-cpu-cluster5"
+ #define APPLE_PMP_ICC_AVE0		"apple-pmp-ave0"
+ 
+ /* icc_set_tag(): the minimum SoC level (0-3) the agent needs while it has bandwidth. */

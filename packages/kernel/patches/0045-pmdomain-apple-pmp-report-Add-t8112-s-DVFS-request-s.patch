@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:55:41 +0000
+Subject: [PATCH 45/49] pmdomain: apple: pmp-report: Add t8112's DVFS request
+ slots
+
+The DVFS request interface (apple_pmp_dvfs_request()) only knows where
+t600x keeps its request slots. Add t8112's: SOC-DEV-DVFS starts at
+dashboard index 168 and has 16 slots, from the ADT's iop-pmp-nub
+"ptd-range" (macOS 13.5 and 27.2.1 restore images of the j473 and
+j413). The same table puts SOC-DEV-PS-REQ at index 160 and
+SOC-DEV-PS-ACK at 164, which reproduces the existing t8112 tgt_read,
+tgt_write and actual offsets (0xa00, 0x10500, 0xa40).
+
+Nothing is written unless a consumer asks and the PMP is running. The
+interconnect provider is registered for t8112 as for t600x, but does
+not describe t8112's request levels yet and does not bind there.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/pmdomain/apple/pmp-report.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
+index a258de8c0ea3..d7069a70f085 100644
+--- a/drivers/pmdomain/apple/pmp-report.c
++++ b/drivers/pmdomain/apple/pmp-report.c
+@@ -219,6 +219,9 @@ static const struct apple_pmp_report_offsets apple_pmp_offsets_t8112 = {
+ 	.tgt_write = 0x10500,
+ 	.actual = 0xa40,
+ 	.status = 0x10,
++	/* SOC-DEV-DVFS: indices 168..183 (ADT iop-pmp-nub ptd-range) */
++	.dvfs_write = 0x10000 + 8 * 168,
++	.n_dvfs = 16,
+ };
+ 
+ static const struct apple_pmp_report_offsets apple_pmp_offsets_t8122 = {

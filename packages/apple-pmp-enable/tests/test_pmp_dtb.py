@@ -133,6 +133,29 @@ class DtbTest(unittest.TestCase):
                 with self.assertRaises(pmp_dtb.Refused):
                     pmp_dtb.patch_tree(self.dtb[b], self.out(b + "-raw.dtb"))
 
+    def test_t8112_pmp_domain_keeps_ane_sys_on(self):
+        # Not a support claim (t8112 is refused above), but the precondition
+        # any future t8112 row depends on: the PMP firmware faults about 80 ms
+        # in when the neural engine's ane_sys domain is off. The stock tree
+        # makes ane_sys the parent of the PMP's own PMGR domain, so genpd
+        # keeps it on while the pmp driver is bound (pmp-t6002-t8112.md).
+        dtb = self.dtb["t8112-j473"]
+        pmgr = "/soc/power-management@23b700000"
+
+        def get(node, prop, typ):
+            r = subprocess.run(["fdtget", "-t", typ, dtb, node, prop],
+                               capture_output=True, text=True)
+            return r.stdout.strip() if r.returncode == 0 else None
+
+        nodes = subprocess.run(["fdtget", "-l", dtb, pmgr], capture_output=True,
+                               text=True, check=True).stdout.split()
+        label = {n: get(f"{pmgr}/{n}", "label", "s") for n in nodes}
+        phandle = {get(f"{pmgr}/{n}", "phandle", "x"): n for n in nodes}
+        pmp = [n for n in nodes if label[n] == "pmp"]
+        self.assertEqual(len(pmp), 1)
+        parents = (get(f"{pmgr}/{pmp[0]}", "power-domains", "x") or "").split()
+        self.assertIn("ane_sys", [label.get(phandle.get(p)) for p in parents])
+
     def test_refuses_a_changed_tree(self):
         changed = self.out("j314c-changed.dtb")
         shutil.copyfile(self.dtb["t6001-j314c"], changed)
