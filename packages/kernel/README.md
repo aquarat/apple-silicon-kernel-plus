@@ -370,7 +370,21 @@ How new 7.2 symbols get their values, deterministically:
 `plus-aarch64.config` today: the Thunderbolt/USB4 host driver and its CIO
 reset driver as modules; `USB4_DEBUGFS_WRITE` and `USB4_DMA_TEST` (on in
 the lab kernel) off. `USB4_CONFIGFS` follows `USB4` (`def_tristate`), so it
-is `y`, as in the lab kernel.
+is `y`, as in the lab kernel. Also the options of the patches that need
+them (`PCIE_APPLE_APCIEC`, `INTERCONNECT_APPLE_PMP`, `APPLE_CPU_MEMVOTE`),
+`VIDEO_APPLE_MSR=m`, and for compressed swap
+([docs/zram-zswap-config.md](../../docs/zram-zswap-config.md)):
+
+- `ZRAM_TRACK_ENTRY_ACTIME=y`: zram keeps each page's last access time, so
+  `echo <seconds> > /sys/block/zramN/idle` marks only pages unused for that
+  long, for `writeback` and `recompress` (otherwise only `idle all` works).
+  No extra memory on 64-bit;
+- `ZRAM_MEMORY_TRACKING=y`: `/sys/kernel/debug/zram/zramN/block_state`,
+  each stored page's age and flags;
+- `ZSWAP_COMPRESSOR_DEFAULT_ZSTD=y` (and `CRYPTO_ZSTD=y`, which it
+  selects): zswap uses zstd unless `zswap.compressor=` says otherwise,
+  1.36-1.6x denser than lzo on 16K heap pages at the same restore speed.
+  zswap itself stays off by default.
 
 For CPU power A/B tests without rebuilding
 ([docs/cpu-power-ab.md](../../docs/cpu-power-ab.md)), with defaults that
