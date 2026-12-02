@@ -3,7 +3,7 @@
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
 `asahi-wip` branch (Linux 7.3.4, commit 201be96df565), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.4-900.asahiwip.plus7 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.4-900.asahiwip.plus8 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
