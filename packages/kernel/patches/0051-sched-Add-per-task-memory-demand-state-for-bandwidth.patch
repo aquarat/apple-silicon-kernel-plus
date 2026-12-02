@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:05:35 +0000
+Subject: [PATCH 51/57] sched: Add per-task memory demand state for
+ bandwidth-voting drivers
+
+On Apple M1 Pro/Max with the power management coprocessor (PMP)
+running, the fabric and DRAM controller stay slow unless a CPU
+cluster asks for bandwidth, and asking all the time costs about 2.4 W
+under compute-bound load. A driver that asks on behalf of the task a
+cluster runs needs to remember, per task, how memory-bound it was when
+it last ran (so the request is in place as soon as the task is switched
+in again, on whichever cluster), and whether user space marked it
+memory-bound.
+
+Add struct sched_mem_demand (a 16-bit decaying average in the driver's
+units and an 8-bit hint) to task_struct, behind a hidden
+SCHED_MEM_DEMAND that such a driver selects. The scheduler does not use
+it. It is copied at fork, so threads and children of a memory-bound or
+hinted task start out the same, and kept across exec, like the nice
+value. The average is written only on the CPU that runs the task; the
+hint by the driver's user interface; the fields are separate so neither
+write tears the other.
+
+A task_struct field rather than a table in the driver: a context-switch
+path cannot afford a hash lookup per switch, the state has to follow
+the task's lifetime without exit hooks, and fork inheritance comes for
+free. Four bytes with padding, in the alignment hole after the uclamp
+fields (before the cache-aligned sched_statistics) on arm64 with the
+Fedora configuration, so task_struct does not grow (pahole).
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ include/linux/sched.h | 23 +++++++++++++++++++++++
+ init/Kconfig          |  7 +++++++
+ 2 files changed, 30 insertions(+)
+
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index 78bfc0e32..dd20d196a 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -787,6 +787,24 @@ struct uclamp_se {
+ };
+ #endif /* CONFIG_UCLAMP_TASK */
+ 
++#ifdef CONFIG_SCHED_MEM_DEMAND
++/*
++ * Memory demand of a task, for a driver that asks the memory interconnect
++ * for bandwidth on behalf of the tasks a CPU runs.
++ * @avg:	how memory-bound the task was while it ran: a decaying average,
++ *		in the driver's units. Written only on the CPU running the task.
++ * @hint:	user space marked the task memory-bound. Written by the driver's
++ *		user interface, read when the task is switched in.
++ *
++ * Both are copied at fork (a child starts with its parent's state) and
++ * kept across exec. The scheduler itself does not use them.
++ */
++struct sched_mem_demand {
++	u16				avg;
++	u8				hint;
++};
++#endif
++
+ union rcu_special {
+ 	struct {
+ 		u8			blocked;
+@@ -924,6 +942,11 @@ struct task_struct {
+ 	struct uclamp_se		uclamp[UCLAMP_CNT];
+ #endif
+ 
++#ifdef CONFIG_SCHED_MEM_DEMAND
++	/* Written only by the driver that votes memory bandwidth for tasks */
++	struct sched_mem_demand		mem_demand;
++#endif
++
+ 	struct sched_statistics         stats;
+ 
+ #ifdef CONFIG_PREEMPT_NOTIFIERS
+diff --git a/init/Kconfig b/init/Kconfig
+index 8f32fb589..d18f9c897 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -951,6 +951,13 @@ config SCHED_PROXY_EXEC
+ 	  This option enables proxy execution, a mechanism for mutex-owning
+ 	  tasks to inherit the scheduling context of higher priority waiters.
+ 
++config SCHED_MEM_DEMAND
++	bool
++	help
++	  Per-task memory demand state (task_struct::mem_demand), selected by
++	  drivers that ask the memory interconnect for bandwidth on behalf of
++	  the tasks a CPU runs. The scheduler does not use it.
++
+ endmenu
+ 
+ #

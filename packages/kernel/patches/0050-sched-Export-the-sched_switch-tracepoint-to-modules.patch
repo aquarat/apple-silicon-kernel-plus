@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:05:14 +0000
+Subject: [PATCH 50/57] sched: Export the sched_switch tracepoint to modules
+
+A driver that asks a shared resource for performance on behalf of the
+task a CPU runs has to know which task that is, and when it changes. On
+Apple M1 Pro/Max with the power management coprocessor (PMP) running,
+each CPU cluster asks the PMP for fabric and DRAM bandwidth; asking per
+task (a decaying per-task memory intensity, or a hint that the task is
+memory-bound) lets the request follow the task across clusters and be
+in place when a known memory-bound task is switched in, instead of
+being discovered by sampling 10 ms later.
+
+Export sched_switch, as the scheduler already does for its bare
+tracepoints (pelt_*_tp, sched_*_tp) and as power-traces.c does for
+cpu_idle and cpu_frequency. A probe is called from __schedule() with the
+runqueue lock held and interrupts off; it must not sleep or wake tasks
+(irq_work is the way out), and costs nothing while no probe is
+registered.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ kernel/sched/core.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 1754d9f95..fa44f3571 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -127,6 +127,12 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_dl_update_tp);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_dl_server_start_tp);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_dl_server_stop_tp);
+ 
++/*
++ * Drivers that act for the task a CPU runs (e.g. ask the memory
++ * interconnect for bandwidth on its behalf) need to know when it changes.
++ */
++EXPORT_TRACEPOINT_SYMBOL_GPL(sched_switch);
++
+ DEFINE_PER_CPU_SHARED_ALIGNED(struct rq, runqueues);
+ DEFINE_PER_CPU(struct rnd_state, sched_rnd_state);
+ 

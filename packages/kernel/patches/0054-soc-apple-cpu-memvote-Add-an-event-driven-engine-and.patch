@@ -1,0 +1,1512 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:17:55 +0000
+Subject: [PATCH 54/57] soc: apple: cpu-memvote: Add an event-driven engine and
+ mode=cpufreq
+
+apple-cpu-memvote's policy (mode=auto) samples every CPU from a work
+item every 10 ms, so a cluster that turns memory-bound waits up to
+10 ms for its request, and longer for a frequency the policy would have
+accepted. Add an engine that decides where the information appears,
+in atomic context, and a first policy on it, mode=cpufreq:
+
+- each CPU has a cycle counter whose overflow (every tick_kcyc thousand
+  cycles of CPU time: ~1 ms at 3 GHz, and never while the CPU idles)
+  reads its L1D load misses; a CPU is memory-bound over that interval
+  with the sampled policy's rules (mpkc misses per 1000 cycles, busy
+  for busy_pct of the time), and stops being so when it goes idle
+  (cpu_idle tracepoint);
+- a cluster with min_cpus such CPUs asks for bandwidth by its
+  frequency (cpu_frequency tracepoint, so a frequency decision acts at
+  once), as a percentage of the scheduler's reference frequency
+  (arch_scale_freq_ref()): freq_pct and bw_kbps as in the sampled
+  policy, or a table (freq_map "pct:kbps,...") so a slower cluster asks
+  for a lower fabric/DRAM step.
+
+The engine has its own interconnect path per cluster beside the sampled
+policy's; the provider keeps the larger request and writes the PMP slot
+only when the request word changes. The atomic side only records what
+it wants and, when that is more than it has, queues an irq_work that
+wakes a freezable SCHED_FIFO kthread, which calls icc_set_bw() (it
+sleeps; the PMP's request window is written with non-posted stores
+under the report driver's spinlock). A higher request goes out at once,
+or min_interval_us after the previous change; a lower one once the
+policy has wanted less for hold_ms. While anything is held, the kthread
+looks again every hold_ms.
+
+Nothing of it runs unless a setting asks for it and the PMP runs: a
+maintenance work (started by any setting change, then every second
+while needed) registers the tracepoint probes, creates the counters
+and flips static keys, and takes them down again, so mode=auto (the
+default) behaves exactly as before and costs nothing more. CPU hotplug
+marks a CPU's counters for re-creation (perf drops CPU events of
+offline CPUs); the counters are unpublished and released after an RCU
+grace period, since the hot paths read them with interrupts off. Votes
+are withdrawn at removal and shutdown; across system sleep the kthread
+is frozen and the report driver withdraws and restores the slots.
+
+For A/B measurements the memvote device has "vote_stats": per cluster
+its CPUs, frequency, memory-bound CPUs, the request in place (the
+largest of all policies), how often it changed (dashboard writes, at
+most) and how long a request was held; per source its wanted and
+applied bandwidth, changes and time held; and the engine's ticks,
+irq_work kicks and kthread runs. Writing "vote_stats_reset" zeroes
+them.
+
+The module now has its own module_init()/module_exit(), as the engine
+registers a CPU hotplug multi-instance state.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/soc/apple/Kconfig              |    4 +
+ drivers/soc/apple/Makefile             |    1 +
+ drivers/soc/apple/cpu-memvote-engine.c | 1189 ++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote.c        |   68 +-
+ drivers/soc/apple/cpu-memvote.h        |   52 ++
+ 5 files changed, 1306 insertions(+), 8 deletions(-)
+ create mode 100644 drivers/soc/apple/cpu-memvote-engine.c
+ create mode 100644 drivers/soc/apple/cpu-memvote.h
+
+diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
+index 99dfa99bf..7304a5cf1 100644
+--- a/drivers/soc/apple/Kconfig
++++ b/drivers/soc/apple/Kconfig
+@@ -138,6 +138,10 @@ config APPLE_CPU_MEMVOTE
+ 	  PMU), so streaming code gets full bandwidth and idle or
+ 	  compute-bound CPUs keep the PMP's power savings.
+ 
++	  The policy is chosen at run time (module parameter "mode"): sampled
++	  every 10 ms (the default), or decided with the CPU frequency and
++	  every ~1 ms of CPU time.
++
+ endmenu
+ 
+ endif
+diff --git a/drivers/soc/apple/Makefile b/drivers/soc/apple/Makefile
+index 6d16e2975..cfb837721 100644
+--- a/drivers/soc/apple/Makefile
++++ b/drivers/soc/apple/Makefile
+@@ -28,3 +28,4 @@ obj-$(CONFIG_APPLE_PMP) += pmp.o
+ 
+ obj-$(CONFIG_APPLE_CPU_MEMVOTE) += apple-cpu-memvote.o
+ apple-cpu-memvote-y = cpu-memvote.o
++apple-cpu-memvote-y += cpu-memvote-engine.o
+diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
+new file mode 100644
+index 000000000..7eb62d516
+--- /dev/null
++++ b/drivers/soc/apple/cpu-memvote-engine.c
+@@ -0,0 +1,1189 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple SoC CPU cluster memory-bandwidth votes: the event-driven engine
++ *
++ * The sampled policy (cpu-memvote.c, mode=auto) looks at every CPU from a
++ * work item every 10 ms. The policies here decide where the information
++ * appears instead, in atomic context, and hand the result to a kthread:
++ *
++ * - mode=cpufreq: each CPU's L1D misses per 1000 cycles over its last ~1 ms
++ *   of CPU time (a cycle-counter overflow, which only fires while the CPU
++ *   runs), gated like the sampled policy on busy time; the cluster's
++ *   request follows its frequency (the cpu_frequency tracepoint), so a
++ *   frequency change acts at once;
++ *
++ * Each source of requests (fast: the cpufreq policy) has its own
++ * interconnect path per cluster, beside the sampled policy's; the
++ * provider keeps the largest request per cluster and writes
++ * the PMP slot only when the request word changes. The atomic paths only
++ * set what a source wants for a cluster and, when that is more than it
++ * has, queue an irq_work that wakes the engine's SCHED_FIFO kthread, which
++ * calls icc_set_bw() (it sleeps). A higher request goes out at once (or
++ * min_interval_us after the source's previous change); a lower one when the
++ * source has wanted less for hold_ms. Nothing here runs unless a setting
++ * asks for it and the PMP is running: the tracepoint probes, counters and
++ * static keys are set up and torn down by a 1 s maintenance work.
++ */
++
++#include <linux/arch_topology.h>
++#include <linux/atomic.h>
++#include <linux/cpufreq.h>
++#include <linux/cpuhotplug.h>
++#include <linux/cpumask.h>
++#include <linux/device.h>
++#include <linux/interconnect.h>
++#include <linux/irq_work.h>
++#include <linux/jiffies.h>
++#include <linux/kthread.h>
++#include <linux/minmax.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/perf_event.h>
++#include <linux/rcupdate.h>
++#include <linux/sched.h>
++#include <linux/slab.h>
++#include <linux/soc/apple/pmp-icc.h>
++#include <linux/soc/apple/pmp-report.h>
++#include <linux/spinlock.h>
++#include <linux/static_key.h>
++#include <linux/sysfs.h>
++#include <linux/timekeeping.h>
++#include <linux/topology.h>
++#include <linux/tracepoint.h>
++#include <linux/workqueue.h>
++#include <trace/events/power.h>
++
++#include "cpu-memvote.h"
++
++#define MVX_MAX_CLUSTERS	8
++#define MVX_MAP_MAX		8
++
++/* Asahi's apple_m1_cpu_pmu event numbers */
++#define MVX_PMU_CORE_ACTIVE_CYCLE	0x02
++#define MVX_PMU_L1D_CACHE_MISS_LD	0xa3
++
++/* What the settings ask the engine for */
++enum {
++	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
++};
++
++#define MVX_FAST	(MVX_CPUFREQ)
++
++/* Tracepoint probes, registered while some armed feature needs them */
++enum {
++	MVX_P_FREQ	= BIT(0),	/* cpu_frequency: MVX_FAST */
++	MVX_P_IDLE	= BIT(1),	/* cpu_idle: MVX_CPUFREQ */
++};
++
++/* Sources of requests, each with its own interconnect path per cluster */
++enum { MVX_SRC_FAST, MVX_NR_SRC };
++static const char * const mvx_src_names[MVX_NR_SRC] = { "fast" };
++
++static unsigned int tick_kcyc = 3000;
++static unsigned int min_interval_us = 1000;
++
++static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
++
++struct mvx_src {
++	struct icc_path *path;
++	atomic_t want;			/* kB/s, set from any context */
++	u64 below_since;		/* ns: want fell below applied */
++	u32 applied;			/* kB/s in place; written under vote_lock */
++	u64 last_write;			/* ns, under vote_lock */
++	u64 changes, ups, ns_high, t_high;	/* statistics, under vote_lock */
++};
++
++struct mvx_cluster {
++	unsigned int first_cpu;
++	struct cpumask cpus;
++	/* orders the sources' "want" updates with the counts they come from */
++	raw_spinlock_t eval_lock;
++	atomic_t nbound;		/* CPUs a fast policy finds memory-bound */
++	unsigned int cur_khz;		/* last frequency set (cpu_frequency) */
++	unsigned int ref_khz;		/* the scheduler's reference frequency */
++	struct mvx_src src[MVX_NR_SRC];
++	/* under stat_lock: the cluster's request, the largest of all sources */
++	u32 auto_kbps, agg;
++	u64 agg_changes, agg_ns, agg_t;
++};
++
++struct mvx_cpu {
++	struct perf_event *tick;	/* cycle counter whose overflow is the "tick" */
++	struct perf_event *miss;	/* L1D load misses */
++	struct perf_event *gone[2];	/* unpublished, released after a grace period */
++	unsigned long next_try;		/* jiffies: retry creating the counters */
++	bool ev_dead;			/* went offline since: perf dropped the counters */
++	bool offline;			/* going or gone offline: counts as nothing */
++	bool stale;			/* last_* are not a baseline (yet) */
++	bool bound;			/* counted in nbound */
++	int cluster;
++	u64 last_cyc, last_miss, last_ns;
++	u64 ticks, switches, kicks;	/* statistics */
++};
++
++struct mvx_map {
++	unsigned int n;
++	struct {
++		unsigned int pct;
++		u32 kbps;
++	} e[MVX_MAP_MAX];
++	struct rcu_head rcu;
++};
++
++struct mvx {
++	struct device *dev, *report;
++	unsigned int n_cl;
++	struct mvx_cluster cl[MVX_MAX_CLUSTERS];
++	struct mvx_cpu __percpu *cpu;
++
++	struct mutex cfg_lock;		/* arming, counters, settings */
++	unsigned int wanted;		/* what the settings ask for */
++	unsigned int armed;		/* what runs now */
++	unsigned int probes;		/* registered tracepoint probes */
++	u64 period;			/* cycles per tick of the armed counters */
++	bool dead;
++	struct delayed_work maint;
++	struct hlist_node hp_node;
++	bool hp_added;
++
++	struct mutex vote_lock;		/* applying requests */
++	struct kthread_worker *kw;
++	struct kthread_delayed_work vote_work;
++	struct irq_work kick;
++	u64 worker_runs;
++
++	spinlock_t stat_lock;		/* the clusters' aggregate requests */
++	u64 stats_t0;
++};
++
++static DEFINE_MUTEX(mvx_active_lock);
++static struct mvx *mvx_active;
++static struct mvx_map __rcu *mvx_freq_map;
++static DEFINE_MUTEX(mvx_map_lock);
++static enum cpuhp_state mvx_hp_state;
++
++static bool mvx_ok(struct mvx *x)
++{
++	return !IS_ERR_OR_NULL(x);
++}
++
++static u64 mvx_now(void)
++{
++	return ktime_get_mono_fast_ns();
++}
++
++/* A setting changed: let the maintenance work re-arm now */
++void mvx_changed(struct mvx *x)
++{
++	if (mvx_ok(x))
++		mod_delayed_work(system_freezable_wq, &x->maint, 0);
++}
++
++static void mvx_poke(void)
++{
++	mutex_lock(&mvx_active_lock);
++	mvx_changed(mvx_active);
++	mutex_unlock(&mvx_active_lock);
++}
++
++static int mvx_set_uint(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_uint(val, kp);
++
++	if (!ret)
++		mvx_poke();
++	return ret;
++}
++
++static const struct kernel_param_ops mvx_uint_ops = {
++	.set = mvx_set_uint,
++	.get = param_get_uint,
++};
++
++module_param_cb(tick_kcyc, &mvx_uint_ops, &tick_kcyc, 0644);
++MODULE_PARM_DESC(tick_kcyc,
++		 "cpufreq, task: look at a busy CPU every this many thousand cycles (3000: ~1 ms)");
++module_param(min_interval_us, uint, 0644);
++MODULE_PARM_DESC(min_interval_us,
++		 "cpufreq, task, hints: at least this long between two changes of a cluster's request");
++
++/*
++ * freq_map: "pct:kbps[,pct:kbps...]", ascending: a memory-bound cluster at
++ * pct % of its reference frequency or more asks for kbps. Empty (the
++ * default): freq_pct and bw_kbps, as in the sampled policy.
++ */
++static int mvx_map_set(const char *val, const struct kernel_param *kp)
++{
++	struct mvx_map *map, *old;
++	char *buf, *p, *tok;
++	int ret = 0;
++
++	buf = kstrdup(val, GFP_KERNEL);
++	map = kzalloc_obj(*map);
++	if (!buf || !map) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	p = strim(buf);
++	while ((tok = strsep(&p, ", ")) != NULL) {
++		unsigned int pct, kbps;
++
++		if (!*tok)
++			continue;
++		if (map->n == MVX_MAP_MAX || sscanf(tok, "%u:%u", &pct, &kbps) != 2 ||
++		    (map->n && pct <= map->e[map->n - 1].pct)) {
++			ret = -EINVAL;
++			goto out;
++		}
++		map->e[map->n].pct = pct;
++		map->e[map->n].kbps = kbps;
++		map->n++;
++	}
++	if (!map->n) {
++		kfree(map);
++		map = NULL;
++	}
++	mutex_lock(&mvx_map_lock);
++	old = rcu_replace_pointer(mvx_freq_map, map, lockdep_is_held(&mvx_map_lock));
++	mutex_unlock(&mvx_map_lock);
++	if (old)
++		kfree_rcu(old, rcu);
++	map = NULL;
++	mvx_poke();
++out:
++	kfree(map);
++	kfree(buf);
++	return ret;
++}
++
++static int mvx_map_get(char *buf, const struct kernel_param *kp)
++{
++	const struct mvx_map *map;
++	int n = 0;
++	unsigned int i;
++
++	rcu_read_lock();
++	map = rcu_dereference(mvx_freq_map);
++	for (i = 0; map && i < map->n; i++)
++		n += sysfs_emit_at(buf, n, "%s%u:%u", i ? "," : "", map->e[i].pct, map->e[i].kbps);
++	rcu_read_unlock();
++	n += sysfs_emit_at(buf, n, "\n");
++	return n;
++}
++
++static const struct kernel_param_ops mvx_map_ops = { .set = mvx_map_set, .get = mvx_map_get };
++module_param_cb(freq_map, &mvx_map_ops, NULL, 0644);
++MODULE_PARM_DESC(freq_map,
++		 "cpufreq, task: \"pct:kbps,...\" request by frequency (% of reference); empty: freq_pct and bw_kbps");
++
++/* The request of a memory-bound cluster at cur_khz (any context; RCU reader) */
++static u32 mvx_map_bw(const struct mvx_map *map, const struct memvote_tunables *t,
++		      unsigned int cur_khz, unsigned int ref_khz)
++{
++	u64 cur = (u64)cur_khz * 100;
++	u32 bw = 0;
++	unsigned int i;
++
++	if (!ref_khz)
++		return 0;
++	if (!map)
++		return cur >= (u64)t->freq_pct * ref_khz ? t->bw_kbps : 0;
++	for (i = 0; i < map->n; i++)
++		if (cur >= (u64)map->e[i].pct * ref_khz)
++			bw = map->e[i].kbps;
++	return bw;
++}
++
++/* ------------------------------------------------------------------------
++ * Atomic side: what each source wants per cluster
++ */
++
++static void mvx_kick_fn(struct irq_work *work)
++{
++	struct mvx *x = container_of(work, struct mvx, kick);
++
++	kthread_mod_delayed_work(x->kw, &x->vote_work, 0);
++}
++
++/*
++ * The xchg is a full barrier before reading "applied"; mvx_apply() has one
++ * between storing "applied" and reading "want". So either this side sees the
++ * kthread's new level, or the kthread sees this want and looks again.
++ */
++static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
++{
++	u32 old = atomic_xchg(&v->want, want);
++	u32 applied = READ_ONCE(v->applied);
++
++	if (want < applied && old >= applied)
++		WRITE_ONCE(v->below_since, now);
++	if (want > applied && irq_work_queue(&x->kick))
++		this_cpu_inc(x->cpu->kicks);
++}
++
++/*
++ * Any context. Under the cluster's eval_lock, so that of two CPUs updating
++ * the same cluster the one that saw the later count also stores last.
++ */
++static void mvx_eval_fast(struct mvx *x, struct mvx_cluster *c)
++{
++	struct memvote_tunables t;
++	unsigned long flags;
++	u32 want = 0;
++
++	memvote_get_tunables(&t);
++	raw_spin_lock_irqsave(&c->eval_lock, flags);
++	if (atomic_read(&c->nbound) >= (int)max(t.min_cpus, 1U))
++		want = mvx_map_bw(rcu_dereference_sched(mvx_freq_map), &t,
++				  READ_ONCE(c->cur_khz), READ_ONCE(c->ref_khz));
++	mvx_src_want(x, &c->src[MVX_SRC_FAST], want, mvx_now());
++	raw_spin_unlock_irqrestore(&c->eval_lock, flags);
++}
++
++/* On the CPU itself, interrupts off */
++static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
++{
++	struct mvx_cluster *c;
++
++	/* a CPU on its way offline may still take a tick: it counts as nothing */
++	if (pc->offline)
++		bound = false;
++	if (pc->bound == bound || pc->cluster < 0)
++		return;
++	pc->bound = bound;
++	c = &x->cl[pc->cluster];
++	if (bound)
++		atomic_inc(&c->nbound);
++	else
++		atomic_dec(&c->nbound);
++	mvx_eval_fast(x, c);
++}
++
++/* Counter values on this CPU; interrupts off */
++static int mvx_read(struct mvx_cpu *pc, u64 *cyc, u64 *miss)
++{
++	/* acquire: pairs with mvx_create_counters(), for miss and stale */
++	struct perf_event *t = smp_load_acquire(&pc->tick), *m = READ_ONCE(pc->miss);
++
++	if (!t || !m)
++		return -ENODEV;
++	if (perf_event_read_local(t, cyc, NULL, NULL) || perf_event_read_local(m, miss, NULL, NULL))
++		return -EIO;
++	return 0;
++}
++
++/*
++ * mode=cpufreq: memory-bound over the last tick? As in the sampled policy:
++ * at least mpkc L1D misses per 1000 cycles, busy for busy_pct of the time
++ * since the last tick (at the cluster's frequency); the frequency itself is
++ * judged per cluster (mvx_map_bw()).
++ */
++static bool mvx_cpufreq_bound(struct mvx *x, struct mvx_cpu *pc, u64 dc, u64 dm, u64 dt,
++			      const struct memvote_tunables *t)
++{
++	u64 khz = READ_ONCE(x->cl[pc->cluster].cur_khz);
++
++	if (!dc || !khz || dm * 1000 < (u64)t->mpkc * dc)
++		return false;
++	/* dc cycles at khz in dt ns: busy fraction dc * 1e6 / (dt * khz) */
++	dt = min_t(u64, dt, 10 * NSEC_PER_SEC);
++	return dc * 100000000ULL >= (u64)t->busy_pct * dt * khz;
++}
++
++/* Overflow of a CPU's cycle counter: ~tick_kcyc thousand cycles of CPU time */
++static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struct pt_regs *regs)
++{
++	struct mvx *x = ev->overflow_handler_context;
++	struct mvx_cpu *pc = this_cpu_ptr(x->cpu);
++	struct memvote_tunables t;
++	u64 cyc, miss, now, dc, dm, dt;
++	bool stale;
++
++	if (READ_ONCE(pc->tick) != ev || pc->cluster < 0)
++		return;
++	pc->ticks++;
++	if (mvx_read(pc, &cyc, &miss))
++		return;
++	now = mvx_now();
++	dc = cyc - pc->last_cyc;
++	dm = miss - pc->last_miss;
++	dt = now - pc->last_ns;
++	pc->last_cyc = cyc;
++	pc->last_miss = miss;
++	pc->last_ns = now;
++	stale = pc->stale;
++	pc->stale = false;
++
++	memvote_get_tunables(&t);
++	if (static_branch_unlikely(&mvx_cpufreq_key) && !stale)
++		mvx_cpu_set_bound(x, pc, mvx_cpufreq_bound(x, pc, dc, dm, dt, &t));
++}
++
++static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
++{
++	struct mvx *x = data;
++	struct mvx_cluster *c;
++	int ci;
++
++	if (cpu >= nr_cpu_ids)
++		return;
++	ci = per_cpu_ptr(x->cpu, cpu)->cluster;
++	if (ci < 0)
++		return;
++	c = &x->cl[ci];
++	if (READ_ONCE(c->cur_khz) == khz)
++		return;
++	WRITE_ONCE(c->cur_khz, khz);
++	mvx_eval_fast(x, c);
++}
++
++/* mode=cpufreq: an idle CPU is not memory-bound */
++static void mvx_cpu_idle(void *data, unsigned int state, unsigned int cpu)
++{
++	struct mvx *x = data;
++	unsigned long flags;
++
++	if (state == PWR_EVENT_EXIT || cpu != smp_processor_id())
++		return;
++	local_irq_save(flags);
++	if (static_branch_unlikely(&mvx_cpufreq_key))
++		mvx_cpu_set_bound(x, this_cpu_ptr(x->cpu), false);
++	local_irq_restore(flags);
++}
++
++/* ------------------------------------------------------------------------
++ * The kthread: applying requests
++ */
++
++static void mvx_kick_worker(struct mvx *x)
++{
++	kthread_mod_delayed_work(x->kw, &x->vote_work, 0);
++}
++
++static void mvx_track(struct mvx *x, struct mvx_cluster *c, u64 now)
++{
++	unsigned long flags;
++	unsigned int s;
++	u32 agg;
++
++	spin_lock_irqsave(&x->stat_lock, flags);
++	agg = c->auto_kbps;
++	for (s = 0; s < MVX_NR_SRC; s++)
++		agg = max(agg, READ_ONCE(c->src[s].applied));
++	if (agg != c->agg) {
++		c->agg_changes++;
++		if (agg && !c->agg)
++			c->agg_t = now;
++		else if (!agg && c->agg)
++			c->agg_ns += now - c->agg_t;
++		c->agg = agg;
++	}
++	spin_unlock_irqrestore(&x->stat_lock, flags);
++}
++
++void mvx_track_auto(struct mvx *x, unsigned int cl, u32 kbps)
++{
++	unsigned long flags;
++
++	if (!mvx_ok(x) || cl >= x->n_cl)
++		return;
++	spin_lock_irqsave(&x->stat_lock, flags);
++	x->cl[cl].auto_kbps = kbps;
++	spin_unlock_irqrestore(&x->stat_lock, flags);
++	mvx_track(x, &x->cl[cl], mvx_now());
++}
++
++/* vote_lock held */
++static bool mvx_apply(struct mvx *x, struct mvx_cluster *c, struct mvx_src *v, u32 kbps, u64 now)
++{
++	int ret = icc_set_bw(v->path, 0, kbps);
++
++	v->last_write = now;
++	if (ret) {
++		dev_warn_ratelimited(x->dev, "request of %u kB/s failed: %d\n", kbps, ret);
++		return false;
++	}
++	if (kbps && !v->applied) {
++		v->ups++;
++		v->t_high = now;
++	} else if (!kbps && v->applied) {
++		v->ns_high += now - v->t_high;
++	}
++	v->changes++;
++	WRITE_ONCE(v->applied, kbps);
++	/* pairs with the xchg in mvx_src_want() */
++	smp_mb();
++	/* the source may have wanted less meanwhile */
++	if ((u32)atomic_read(&v->want) < kbps)
++		WRITE_ONCE(v->below_since, now);
++	mvx_track(x, c, now);
++	return true;
++}
++
++static void mvx_vote_work(struct kthread_work *work)
++{
++	struct mvx *x = container_of(work, struct mvx, vote_work.work);
++	struct memvote_tunables t;
++	u64 now, hold, gap, next = U64_MAX;
++	unsigned int i, s;
++	bool ready;
++
++	memvote_get_tunables(&t);
++	hold = (u64)t.hold_ms * NSEC_PER_MSEC;
++	gap = (u64)READ_ONCE(min_interval_us) * NSEC_PER_USEC;
++	ready = apple_pmp_dvfs_ready(x->report);
++
++	mutex_lock(&x->vote_lock);
++	now = mvx_now();
++	x->worker_runs++;
++	for (i = 0; i < x->n_cl; i++) {
++		struct mvx_cluster *c = &x->cl[i];
++
++		for (s = 0; s < MVX_NR_SRC; s++) {
++			struct mvx_src *v = &c->src[s];
++			u32 want = ready ? atomic_read(&v->want) : 0;
++			u64 due = now;
++
++			if (want == v->applied) {
++				/* the atomic side does not kick for less: look again */
++				if (v->applied)
++					next = min(next, now + hold);
++				continue;
++			}
++			if (want < v->applied && ready)
++				due = max(due, READ_ONCE(v->below_since) + hold);
++			if (v->last_write)
++				due = max(due, v->last_write + gap);
++			if (due > now) {
++				next = min(next, due);
++				continue;
++			}
++			if (!mvx_apply(x, c, v, want, now))
++				next = min(next, now + max(hold, gap));
++			/* the source changed its mind while the request went out */
++			else if (ready && (u32)atomic_read(&v->want) != v->applied)
++				next = min(next, now + gap);
++			else if (v->applied)
++				next = min(next, now + hold);
++		}
++	}
++	mutex_unlock(&x->vote_lock);
++	/* a kick meanwhile has queued the work already, sooner */
++	if (next != U64_MAX)
++		kthread_queue_delayed_work(x->kw, &x->vote_work,
++					   nsecs_to_jiffies(next - now) + 1);
++}
++
++/* Withdraw every request of the engine now (nothing armed any more) */
++static void mvx_drop_all(struct mvx *x)
++{
++	unsigned int i, s;
++	u64 now;
++
++	mutex_lock(&x->vote_lock);
++	now = mvx_now();
++	for (i = 0; i < x->n_cl; i++)
++		for (s = 0; s < MVX_NR_SRC; s++) {
++			atomic_set(&x->cl[i].src[s].want, 0);
++			if (x->cl[i].src[s].applied)
++				mvx_apply(x, &x->cl[i], &x->cl[i].src[s], 0, now);
++		}
++	mutex_unlock(&x->vote_lock);
++}
++
++/* ------------------------------------------------------------------------
++ * Arming (cfg_lock held)
++ */
++
++static struct perf_event *mvx_counter(struct mvx *x, unsigned int cpu, u64 config, u64 period)
++{
++	struct perf_event_attr attr = {
++		.type = PERF_TYPE_RAW,
++		.size = sizeof(attr),
++		.config = config,
++		.pinned = 1,
++		.sample_period = period,
++	};
++	struct perf_event *e;
++
++	e = perf_event_create_kernel_counter(&attr, cpu, NULL, period ? mvx_tick : NULL,
++					     period ? x : NULL);
++	return IS_ERR(e) ? NULL : e;
++}
++
++/* Counters for online CPUs that have none (retried every 10 s) */
++static void mvx_create_counters(struct mvx *x)
++{
++	unsigned int cpu;
++
++	for_each_online_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++		struct perf_event *tick, *miss;
++
++		if (pc->tick || pc->cluster < 0 || time_before(jiffies, pc->next_try))
++			continue;
++		miss = mvx_counter(x, cpu, MVX_PMU_L1D_CACHE_MISS_LD, 0);
++		tick = miss ? mvx_counter(x, cpu, MVX_PMU_CORE_ACTIVE_CYCLE, x->period) : NULL;
++		if (!tick) {
++			if (miss)
++				perf_event_release_kernel(miss);
++			pc->next_try = jiffies + 10 * HZ;
++			dev_warn_once(x->dev, "no CPU PMU counters on cpu%u (retried every 10 s)\n",
++				      cpu);
++			continue;
++		}
++		pc->stale = true;
++		WRITE_ONCE(pc->miss, miss);
++		/* hot paths leave stale alone while tick is NULL: publish last */
++		smp_store_release(&pc->tick, tick);
++	}
++}
++
++/*
++ * Release counters: all of them, or those of CPUs that went offline (perf
++ * removes a CPU's events then and does not reinstall them). The hot paths
++ * read the pointers with interrupts off, so an RCU grace period after
++ * unpublishing them is enough.
++ */
++static void mvx_release_counters(struct mvx *x, bool all)
++{
++	unsigned int cpu;
++	bool any = false;
++
++	for_each_possible_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++
++		if (!all && !READ_ONCE(pc->ev_dead))
++			continue;
++		WRITE_ONCE(pc->ev_dead, false);
++		if (!pc->tick && !pc->miss)
++			continue;
++		pc->gone[0] = pc->tick;
++		pc->gone[1] = pc->miss;
++		WRITE_ONCE(pc->tick, NULL);
++		WRITE_ONCE(pc->miss, NULL);
++		pc->next_try = jiffies;
++		any = true;
++	}
++	if (!any)
++		return;
++	synchronize_rcu();
++	for_each_possible_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++		unsigned int i;
++
++		for (i = 0; i < ARRAY_SIZE(pc->gone); i++) {
++			if (pc->gone[i])
++				perf_event_release_kernel(pc->gone[i]);
++			pc->gone[i] = NULL;
++		}
++	}
++}
++
++/*
++ * The scheduler's reference frequency (arch_scale_freq_ref(), what CPU
++ * capacity and the energy model are scaled to), and the current one: the
++ * cpu_frequency tracepoint only reports changes.
++ */
++static void mvx_refresh_freq(struct mvx *x, bool cur)
++{
++	unsigned int i;
++
++	for (i = 0; i < x->n_cl; i++) {
++		struct mvx_cluster *c = &x->cl[i];
++		unsigned int ref = arch_scale_freq_ref(c->first_cpu);
++
++		/* no reference (no cpufreq policy yet): the policy's maximum */
++		if (!ref)
++			ref = cpufreq_quick_get_max(c->first_cpu);
++		WRITE_ONCE(c->ref_khz, ref);
++		if (cur || !READ_ONCE(c->cur_khz))
++			WRITE_ONCE(c->cur_khz, cpufreq_quick_get(c->first_cpu));
++	}
++}
++
++static int mvx_probe_on(struct mvx *x, unsigned int p)
++{
++	int ret = 0;
++
++	if (x->probes & p)
++		return 0;
++	switch (p) {
++	case MVX_P_FREQ:
++		ret = register_trace_cpu_frequency(mvx_cpu_frequency, x);
++		break;
++	case MVX_P_IDLE:
++		ret = register_trace_cpu_idle(mvx_cpu_idle, x);
++		break;
++	}
++	if (ret)
++		dev_warn_once(x->dev, "tracepoint probe %#x: %d\n", p, ret);
++	else
++		x->probes |= p;
++	return ret;
++}
++
++static void mvx_probe_off(struct mvx *x, unsigned int p)
++{
++	if (!(x->probes & p))
++		return;
++	switch (p) {
++	case MVX_P_FREQ:
++		unregister_trace_cpu_frequency(mvx_cpu_frequency, x);
++		break;
++	case MVX_P_IDLE:
++		unregister_trace_cpu_idle(mvx_cpu_idle, x);
++		break;
++	}
++	x->probes &= ~p;
++}
++
++static unsigned int mvx_probes_for(unsigned int armed)
++{
++	unsigned int p = 0;
++
++	if (armed & MVX_FAST)
++		p |= MVX_P_FREQ;
++	if (armed & MVX_CPUFREQ)
++		p |= MVX_P_IDLE;
++	return p;
++}
++
++static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
++{
++	unsigned int keep = x->armed & ~off, need = mvx_probes_for(keep), cpu, i;
++	u64 now = mvx_now();
++
++	if (off & MVX_CPUFREQ)
++		static_branch_disable(&mvx_cpufreq_key);
++	for (i = MVX_P_FREQ; i <= MVX_P_IDLE; i <<= 1)
++		if (!(need & i))
++			mvx_probe_off(x, i);
++	/* no probe or disabled branch of the hot paths runs any more */
++	tracepoint_synchronize_unregister();
++
++	if ((off & MVX_FAST) && !(keep & MVX_FAST))
++		mvx_release_counters(x, true);
++	/* the hotplug lock keeps mvx_cpu_offline() from counting meanwhile */
++	cpus_read_lock();
++	if (off & MVX_FAST) {
++		for_each_possible_cpu(cpu)
++			per_cpu_ptr(x->cpu, cpu)->bound = false;
++		for (i = 0; i < x->n_cl; i++) {
++			struct mvx_src *v = &x->cl[i].src[MVX_SRC_FAST];
++
++			atomic_set(&x->cl[i].nbound, 0);
++			atomic_set(&v->want, 0);
++			/* a re-armed policy takes over within the hold time */
++			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
++		}
++	}
++	cpus_read_unlock();
++	WRITE_ONCE(x->armed, keep);
++	mvx_kick_worker(x);
++}
++
++static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
++{
++	bool fast = on & MVX_FAST;
++	unsigned int cpu;
++
++	if (fast) {
++		x->period = period;
++		for_each_possible_cpu(cpu)
++			per_cpu_ptr(x->cpu, cpu)->next_try = jiffies;
++		mvx_refresh_freq(x, true);
++		mvx_create_counters(x);
++		if (mvx_probe_on(x, MVX_P_FREQ)) {
++			mvx_release_counters(x, true);
++			on &= ~MVX_FAST;
++		}
++	}
++	if (on & MVX_CPUFREQ) {
++		if (mvx_probe_on(x, MVX_P_IDLE))
++			on &= ~MVX_CPUFREQ;
++		else
++			static_branch_enable(&mvx_cpufreq_key);
++	}
++	/* no fast policy came up after all: take its common part down again */
++	if (fast && !(on & MVX_FAST)) {
++		mvx_probe_off(x, MVX_P_FREQ);
++		tracepoint_synchronize_unregister();
++		mvx_release_counters(x, true);
++	}
++	WRITE_ONCE(x->armed, x->armed | on);
++}
++
++/* What the settings ask for, PMP or no PMP */
++static unsigned int mvx_settings(void)
++{
++	struct memvote_tunables t;
++	unsigned int w = 0;
++
++	memvote_get_tunables(&t);
++	if (t.mode == MEMVOTE_CPUFREQ)
++		w |= MVX_CPUFREQ;
++	return w;
++}
++
++static void mvx_reconfigure(struct mvx *x)
++{
++	bool ready = apple_pmp_dvfs_ready(x->report);
++	u64 period = max(READ_ONCE(tick_kcyc), 100U) * 1000ULL;
++	unsigned int want, off;
++
++	x->wanted = mvx_settings();
++	want = ready ? x->wanted : 0;
++	off = x->armed & ~want;
++	/* another counter period: set the counters up again */
++	if ((x->armed & want & MVX_FAST) && period != x->period)
++		off |= x->armed & MVX_FAST;
++	if (off)
++		mvx_disarm(x, off, !ready);
++	if (want & ~x->armed)
++		mvx_arm(x, want & ~x->armed, period);
++
++	if (x->armed & MVX_FAST) {
++		mvx_release_counters(x, false);
++		mvx_create_counters(x);
++		mvx_refresh_freq(x, false);
++	}
++}
++
++static void mvx_maint(struct work_struct *work)
++{
++	struct mvx *x = container_of(work, struct mvx, maint.work);
++	bool again;
++
++	mutex_lock(&x->cfg_lock);
++	if (x->dead) {
++		mutex_unlock(&x->cfg_lock);
++		return;
++	}
++	mvx_reconfigure(x);
++	/* armed, or asked for while the PMP is not running: look again */
++	again = x->armed || x->wanted;
++	mutex_unlock(&x->cfg_lock);
++	if (again)
++		queue_delayed_work(system_freezable_wq, &x->maint, HZ);
++}
++
++/* ------------------------------------------------------------------------
++ * CPU hotplug
++ */
++
++static int mvx_cpu_online(unsigned int cpu, struct hlist_node *node)
++{
++	struct mvx *x = hlist_entry_safe(node, struct mvx, hp_node);
++	struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++
++	/*
++	 * Runs on the CPU, after perf's own online step. Counters made while it
++	 * was going offline were dropped by perf: the maintenance work replaces
++	 * whatever this CPU has.
++	 */
++	WRITE_ONCE(pc->ev_dead, true);
++	WRITE_ONCE(pc->offline, false);
++	if (READ_ONCE(x->armed) & MVX_FAST)
++		mvx_changed(x);
++	return 0;
++}
++
++/* Runs on the CPU going offline; the hotplug lock is held for writing */
++static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
++{
++	struct mvx *x = hlist_entry_safe(node, struct mvx, hp_node);
++	struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++	unsigned long flags;
++
++	local_irq_save(flags);
++	pc->offline = true;
++	WRITE_ONCE(pc->ev_dead, true);
++	mvx_cpu_set_bound(x, pc, false);
++	local_irq_restore(flags);
++	return 0;
++}
++
++/* ------------------------------------------------------------------------
++ * Statistics (sysfs, on the memvote device)
++ */
++
++static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct memvote_tunables t;
++	u64 ticks = 0, switches = 0, kicks = 0, now;
++	unsigned long flags;
++	unsigned int i, s, cpu;
++	struct mvx *x;
++	ssize_t n = 0;
++
++	mutex_lock(&mvx_active_lock);
++	x = mvx_active;
++	if (!x)
++		goto out;
++	memvote_get_tunables(&t);
++	mutex_lock(&x->vote_lock);
++	now = mvx_now();
++	for (i = 0; i < x->n_cl; i++) {
++		struct mvx_cluster *c = &x->cl[i];
++		u64 agg_ns, agg_changes;
++		u32 agg, auto_kbps;
++
++		spin_lock_irqsave(&x->stat_lock, flags);
++		agg = c->agg;
++		auto_kbps = c->auto_kbps;
++		agg_changes = c->agg_changes;
++		agg_ns = c->agg_ns + (agg ? now - c->agg_t : 0);
++		spin_unlock_irqrestore(&x->stat_lock, flags);
++
++		n += sysfs_emit_at(buf, n,
++				   "cluster%u cpus %*pbl khz %u ref_khz %u nbound %d kbps %u slot_writes %llu ms_voted %llu auto_kbps %u\n",
++				   i, cpumask_pr_args(&c->cpus), READ_ONCE(c->cur_khz),
++				   READ_ONCE(c->ref_khz), atomic_read(&c->nbound), agg, agg_changes,
++				   div_u64(agg_ns, NSEC_PER_MSEC), auto_kbps);
++		for (s = 0; s < MVX_NR_SRC; s++) {
++			struct mvx_src *v = &c->src[s];
++			u64 held = v->ns_high + (v->applied ? now - v->t_high : 0);
++			u32 want = atomic_read(&v->want);
++
++			n += sysfs_emit_at(buf, n,
++					   "cluster%u %s want %u kbps %u changes %llu ups %llu ms_held %llu\n",
++					   i, mvx_src_names[s], want, v->applied, v->changes,
++					   v->ups, div_u64(held, NSEC_PER_MSEC));
++		}
++	}
++	for_each_possible_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++
++		ticks += READ_ONCE(pc->ticks);
++		switches += READ_ONCE(pc->switches);
++		kicks += READ_ONCE(pc->kicks);
++	}
++	n += sysfs_emit_at(buf, n,
++			   "engine mode %d armed %#x wanted %#x pmp %d ms %llu ticks %llu switches %llu kicks %llu worker_runs %llu\n",
++			   t.mode, READ_ONCE(x->armed), READ_ONCE(x->wanted),
++			   apple_pmp_dvfs_ready(x->report),
++			   div_u64(now - x->stats_t0, NSEC_PER_MSEC), ticks, switches, kicks,
++			   x->worker_runs);
++	mutex_unlock(&x->vote_lock);
++out:
++	mutex_unlock(&mvx_active_lock);
++	return n;
++}
++static DEVICE_ATTR_RO(vote_stats);
++
++static ssize_t vote_stats_reset_store(struct device *dev, struct device_attribute *attr,
++				      const char *buf, size_t count)
++{
++	unsigned long flags;
++	unsigned int i, s, cpu;
++	struct mvx *x;
++	u64 now;
++
++	mutex_lock(&mvx_active_lock);
++	x = mvx_active;
++	if (!x)
++		goto out;
++	mutex_lock(&x->vote_lock);
++	now = mvx_now();
++	x->stats_t0 = now;
++	x->worker_runs = 0;
++	for (i = 0; i < x->n_cl; i++) {
++		struct mvx_cluster *c = &x->cl[i];
++
++		for (s = 0; s < MVX_NR_SRC; s++) {
++			c->src[s].changes = 0;
++			c->src[s].ups = 0;
++			c->src[s].ns_high = 0;
++			c->src[s].t_high = now;
++		}
++		spin_lock_irqsave(&x->stat_lock, flags);
++		c->agg_changes = 0;
++		c->agg_ns = 0;
++		c->agg_t = now;
++		spin_unlock_irqrestore(&x->stat_lock, flags);
++	}
++	for_each_possible_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++
++		WRITE_ONCE(pc->ticks, 0);
++		WRITE_ONCE(pc->switches, 0);
++		WRITE_ONCE(pc->kicks, 0);
++	}
++	mutex_unlock(&x->vote_lock);
++out:
++	mutex_unlock(&mvx_active_lock);
++	return count;
++}
++static DEVICE_ATTR_WO(vote_stats_reset);
++
++static struct attribute *mvx_attrs[] = {
++	&dev_attr_vote_stats.attr,
++	&dev_attr_vote_stats_reset.attr,
++	NULL
++};
++
++static const struct attribute_group mvx_group = {
++	.attrs = mvx_attrs,
++};
++
++/* ------------------------------------------------------------------------
++ * Life cycle
++ */
++
++static void mvx_free(struct mvx *x)
++{
++	unsigned int i, s;
++
++	if (x->kw)
++		kthread_destroy_worker(x->kw);
++	for (i = 0; i < x->n_cl; i++)
++		for (s = 0; s < MVX_NR_SRC; s++)
++			if (!IS_ERR_OR_NULL(x->cl[i].src[s].path))
++				icc_put(x->cl[i].src[s].path);
++	free_percpu(x->cpu);
++	kfree(x);
++}
++
++struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n_cl,
++		       const char * const *nodes)
++{
++	unsigned int cpu, i, s;
++	struct mvx *x;
++	int ret;
++
++	if (!n_cl || n_cl > MVX_MAX_CLUSTERS)
++		return ERR_PTR(-EINVAL);
++	x = kzalloc_obj(*x);
++	if (!x)
++		return ERR_PTR(-ENOMEM);
++	x->dev = dev;
++	x->report = report;
++	x->n_cl = n_cl;
++	mutex_init(&x->cfg_lock);
++	mutex_init(&x->vote_lock);
++	spin_lock_init(&x->stat_lock);
++	INIT_DELAYED_WORK(&x->maint, mvx_maint);
++	kthread_init_delayed_work(&x->vote_work, mvx_vote_work);
++	init_irq_work(&x->kick, mvx_kick_fn);
++	x->stats_t0 = mvx_now();
++
++	x->cpu = alloc_percpu(struct mvx_cpu);
++	if (!x->cpu) {
++		ret = -ENOMEM;
++		goto err;
++	}
++	for (i = 0; i < n_cl; i++) {
++		x->cl[i].first_cpu = UINT_MAX;
++		raw_spin_lock_init(&x->cl[i].eval_lock);
++	}
++	for_each_possible_cpu(cpu) {
++		struct mvx_cpu *pc = per_cpu_ptr(x->cpu, cpu);
++		int c = topology_cluster_id(cpu);
++
++		pc->cluster = c >= 0 && c < n_cl ? c : -1;
++		if (pc->cluster < 0)
++			continue;
++		cpumask_set_cpu(cpu, &x->cl[c].cpus);
++		x->cl[c].first_cpu = min(x->cl[c].first_cpu, cpu);
++	}
++
++	for (i = 0; i < n_cl; i++) {
++		for (s = 0; s < MVX_NR_SRC; s++) {
++			struct icc_path *p = icc_get(dev, nodes[i], APPLE_PMP_ICC_DRAM);
++
++			if (IS_ERR_OR_NULL(p)) {
++				ret = p ? PTR_ERR(p) : -ENODEV;
++				goto err;
++			}
++			x->cl[i].src[s].path = p;
++		}
++	}
++
++	x->kw = kthread_run_worker(KTW_FREEZABLE, "apple-memvote");
++	if (IS_ERR(x->kw)) {
++		ret = PTR_ERR(x->kw);
++		x->kw = NULL;
++		goto err;
++	}
++	/* a request must not wait behind the memory-bound task it is for */
++	sched_set_fifo_low(x->kw->task);
++
++	ret = sysfs_create_group(&dev->kobj, &mvx_group);
++	if (ret)
++		goto err;
++
++	mutex_lock(&mvx_active_lock);
++	if (mvx_active) {
++		mutex_unlock(&mvx_active_lock);
++		sysfs_remove_group(&dev->kobj, &mvx_group);
++		ret = -EBUSY;
++		goto err;
++	}
++	mvx_active = x;
++	mutex_unlock(&mvx_active_lock);
++
++	if (mvx_hp_state > 0 && !cpuhp_state_add_instance_nocalls(mvx_hp_state, &x->hp_node))
++		x->hp_added = true;
++	mvx_changed(x);
++	return x;
++
++err:
++	mvx_free(x);
++	return ERR_PTR(ret);
++}
++
++/* Stop everything and withdraw the engine's requests */
++static void mvx_stop(struct mvx *x)
++{
++	mutex_lock(&x->cfg_lock);
++	x->dead = true;
++	if (x->armed)
++		mvx_disarm(x, x->armed, true);
++	mutex_unlock(&x->cfg_lock);
++	cancel_delayed_work_sync(&x->maint);
++	irq_work_sync(&x->kick);
++	kthread_cancel_delayed_work_sync(&x->vote_work);
++	mvx_drop_all(x);
++}
++
++void mvx_shutdown(struct mvx *x)
++{
++	if (mvx_ok(x))
++		mvx_stop(x);
++}
++
++void mvx_destroy(struct mvx *x)
++{
++	if (!mvx_ok(x))
++		return;
++	mutex_lock(&mvx_active_lock);
++	mvx_active = NULL;
++	mutex_unlock(&mvx_active_lock);
++	sysfs_remove_group(&x->dev->kobj, &mvx_group);
++	if (x->hp_added)
++		cpuhp_state_remove_instance_nocalls(mvx_hp_state, &x->hp_node);
++	mvx_stop(x);
++	mvx_free(x);
++}
++
++void mvx_module_init(void)
++{
++	int ret = cpuhp_setup_state_multi(CPUHP_AP_ONLINE_DYN, "soc/apple-cpu-memvote:engine",
++					  mvx_cpu_online, mvx_cpu_offline);
++
++	/* without it, counters of CPUs taken offline are not set up again */
++	if (ret > 0)
++		mvx_hp_state = ret;
++}
++
++void mvx_module_exit(void)
++{
++	struct mvx_map *map;
++
++	if (mvx_hp_state > 0)
++		cpuhp_remove_multi_state(mvx_hp_state);
++	map = rcu_dereference_protected(mvx_freq_map, true);
++	RCU_INIT_POINTER(mvx_freq_map, NULL);
++	kfree(map);
++}
+diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
+index 71fb2064f..4f08396ff 100644
+--- a/drivers/soc/apple/cpu-memvote.c
++++ b/drivers/soc/apple/cpu-memvote.c
+@@ -17,7 +17,10 @@
+  * such sample. Idle CPUs are not touched.
+  *
+  * "mode" switches between auto (the above), off (no requests) and force
+- * (always request), for A/B measurements.
++ * (always request), for A/B measurements. mode=cpufreq hands the requests
++ * to the event-driven engine in cpu-memvote-engine.c (decided at each
++ * frequency change and every ~1 ms of CPU time). The engine has its own
++ * requests per cluster; the interconnect provider keeps the largest.
+  *
+  * The interconnect provider registers this device when it has the CPU
+  * clusters' nodes (t6000/t6001/t6002). Clusters come from the device tree's
+@@ -40,14 +43,20 @@
+ #include <linux/soc/apple/pmp-report.h>
+ #include <linux/workqueue.h>
+ 
++#include "cpu-memvote.h"
++
+ #define MEMVOTE_MAX_CLUSTERS	6	/* t6002: E, P0, P1 on each of two dies */
+ 
+ /* Asahi's apple_m1_cpu_pmu event numbers */
+ #define M1_PMU_CORE_ACTIVE_CYCLE	0x02
+ #define M1_PMU_L1D_CACHE_MISS_LD	0xa3
+ 
+-enum { MEMVOTE_OFF, MEMVOTE_AUTO, MEMVOTE_FORCE };
+-static const char * const memvote_modes[] = { "off", "auto", "force" };
++static const char * const memvote_modes[] = {
++	[MEMVOTE_OFF] = "off",
++	[MEMVOTE_AUTO] = "auto",
++	[MEMVOTE_FORCE] = "force",
++	[MEMVOTE_CPUFREQ] = "cpufreq",
++};
+ 
+ static int mode = MEMVOTE_AUTO;
+ static unsigned int period_ms = 10;
+@@ -84,7 +93,7 @@ static int mode_get(char *buf, const struct kernel_param *kp)
+ 
+ static const struct kernel_param_ops mode_ops = { .set = mode_set, .get = mode_get };
+ module_param_cb(mode, &mode_ops, NULL, 0644);
+-MODULE_PARM_DESC(mode, "auto (follow memory demand, default), off, force");
++MODULE_PARM_DESC(mode, "auto (sampled every period_ms, default), off, force, cpufreq");
+ module_param(period_ms, uint, 0644);
+ MODULE_PARM_DESC(period_ms, "sampling period (ms)");
+ module_param(hold_ms, uint, 0644);
+@@ -100,6 +109,17 @@ MODULE_PARM_DESC(min_cpus, "memory-bound CPUs a cluster needs to request bandwid
+ module_param(bw_kbps, uint, 0644);
+ MODULE_PARM_DESC(bw_kbps, "bandwidth a memory-bound cluster requests (kB/s)");
+ 
++void memvote_get_tunables(struct memvote_tunables *t)
++{
++	t->mode = READ_ONCE(mode);
++	t->hold_ms = READ_ONCE(hold_ms);
++	t->busy_pct = READ_ONCE(busy_pct);
++	t->freq_pct = READ_ONCE(freq_pct);
++	t->mpkc = READ_ONCE(mpkc);
++	t->min_cpus = READ_ONCE(min_cpus);
++	t->bw_kbps = READ_ONCE(bw_kbps);
++}
++
+ struct memvote_cluster {
+ 	struct icc_path *path;
+ 	unsigned int first_cpu;
+@@ -129,6 +149,7 @@ struct memvote {
+ 	unsigned int n_cl;
+ 	struct memvote_cpu __percpu *cpu;
+ 	bool have_pmu;
++	struct mvx *mvx;		/* the event-driven policies */
+ };
+ 
+ static const char * const memvote_nodes[MEMVOTE_MAX_CLUSTERS] = {
+@@ -146,6 +167,7 @@ static void memvote_set(struct memvote *mv, struct memvote_cluster *c, bool high
+ 	if (icc_set_bw(c->path, 0, bw))
+ 		return;
+ 	c->bw = bw;
++	mvx_track_auto(mv->mvx, c - mv->cl, bw);
+ 	if (c->high == high)
+ 		return;
+ 	c->high = high;
+@@ -248,10 +270,13 @@ static void memvote_work(struct work_struct *work)
+ 	unsigned long delay = msecs_to_jiffies(max(period_ms, 1U));
+ 
+ 	mutex_lock(&mv->lock);
+-	if (!apple_pmp_dvfs_ready(mv->report) || m == MEMVOTE_OFF) {
++	if (!apple_pmp_dvfs_ready(mv->report) || (m != MEMVOTE_AUTO && m != MEMVOTE_FORCE)) {
+ 		for (i = 0; i < mv->n_cl; i++)
+ 			memvote_set(mv, &mv->cl[i], false);
+-		/* nothing to vote to, or switched off: look again in a second */
++		/*
++		 * nothing to vote to, switched off, or the engine votes
++		 * (cpufreq): look again in a second
++		 */
+ 		delay = HZ;
+ 		goto out;
+ 	}
+@@ -301,6 +326,7 @@ static int memvote_cpu_offline(unsigned int cpu)
+ static void memvote_kick(struct memvote *mv)
+ {
+ 	mod_delayed_work(system_freezable_wq, &mv->work, 0);
++	mvx_changed(mv->mvx);
+ }
+ 
+ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, char *buf)
+@@ -425,6 +451,10 @@ static int memvote_probe(struct platform_device *pdev)
+ 	if (!mv->have_pmu)
+ 		dev_warn(dev, "CPU PMU counters unavailable on some CPUs (retried every 10 s); those CPUs never count as memory-bound\n");
+ 
++	mv->mvx = mvx_create(dev, mv->report, mv->n_cl, memvote_nodes);
++	if (IS_ERR(mv->mvx))
++		dev_warn(dev, "only the sampled policies (auto, off, force): %pe\n", mv->mvx);
++
+ 	platform_set_drvdata(pdev, mv);
+ 	INIT_DELAYED_WORK(&mv->work, memvote_work);
+ 	queue_delayed_work(system_freezable_wq, &mv->work, 1);
+@@ -464,6 +494,8 @@ static void memvote_remove(struct platform_device *pdev)
+ 	mutex_unlock(&memvote_active_lock);
+ 
+ 	memvote_stop(mv);
++	mvx_destroy(mv->mvx);
++	mv->mvx = NULL;
+ 	memvote_free(mv);
+ }
+ 
+@@ -471,8 +503,10 @@ static void memvote_shutdown(struct platform_device *pdev)
+ {
+ 	struct memvote *mv = platform_get_drvdata(pdev);
+ 
+-	if (mv)
++	if (mv) {
+ 		memvote_stop(mv);
++		mvx_shutdown(mv->mvx);
++	}
+ }
+ 
+ static struct platform_driver memvote_driver = {
+@@ -484,7 +518,25 @@ static struct platform_driver memvote_driver = {
+ 		.dev_groups = memvote_groups,
+ 	},
+ };
+-module_platform_driver(memvote_driver);
++
++static int __init memvote_init(void)
++{
++	int ret;
++
++	mvx_module_init();
++	ret = platform_driver_register(&memvote_driver);
++	if (ret)
++		mvx_module_exit();
++	return ret;
++}
++module_init(memvote_init);
++
++static void __exit memvote_exit(void)
++{
++	platform_driver_unregister(&memvote_driver);
++	mvx_module_exit();
++}
++module_exit(memvote_exit);
+ 
+ MODULE_ALIAS("platform:apple-cpu-memvote");
+ MODULE_SOFTDEP("pre: apple-soc-cpufreq");
+diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
+new file mode 100644
+index 000000000..c227a0c4d
+--- /dev/null
++++ b/drivers/soc/apple/cpu-memvote.h
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR MIT */
++/*
++ * Apple SoC CPU cluster memory-bandwidth votes: what the sampled policy
++ * (cpu-memvote.c) shares with the event-driven policies (cpu-memvote-*.c).
++ */
++
++#ifndef _APPLE_CPU_MEMVOTE_H_
++#define _APPLE_CPU_MEMVOTE_H_
++
++#include <linux/types.h>
++
++struct device;
++struct mvx;
++
++/* Values of the "mode" parameter; cpu-memvote.c samples in auto and force */
++enum memvote_mode {
++	MEMVOTE_OFF,
++	MEMVOTE_AUTO,
++	MEMVOTE_FORCE,
++	MEMVOTE_CPUFREQ,	/* decided at frequency changes and every ~1 ms of CPU time */
++};
++
++/* The tunables of cpu-memvote.c that the other policies share */
++struct memvote_tunables {
++	int mode;
++	unsigned int hold_ms;
++	unsigned int busy_pct;
++	unsigned int freq_pct;
++	unsigned int mpkc;
++	unsigned int min_cpus;
++	unsigned int bw_kbps;
++};
++
++void memvote_get_tunables(struct memvote_tunables *t);
++
++/*
++ * The event-driven engine (cpu-memvote-engine.c). Every function accepts a
++ * NULL or ERR_PTR engine and then does nothing, so the sampled policy works
++ * on its own if the engine could not be set up.
++ */
++struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n_cl,
++		       const char * const *nodes);
++void mvx_destroy(struct mvx *x);
++void mvx_shutdown(struct mvx *x);
++/* the sampled policy's request for cluster @cl changed to @kbps */
++void mvx_track_auto(struct mvx *x, unsigned int cl, u32 kbps);
++/* a setting changed: re-arm what the settings ask for, soon */
++void mvx_changed(struct mvx *x);
++void mvx_module_init(void);
++void mvx_module_exit(void);
++
++#endif /* _APPLE_CPU_MEMVOTE_H_ */

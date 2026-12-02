@@ -63,6 +63,14 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0047-soc-apple-cpu-memvote-Handle-up-to-six-CPU-clusters.patch` | PMP: CPU votes for six clusters | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
 | `0048-interconnect-apple-pmp-icc-Add-t6002-and-t8112-s-slo.patch` | PMP: provider on t6002, t8112's slots | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
 | `0049-arm64-dts-apple-t6002-Report-the-GPU-to-the-PMP-whil.patch` | PMP: report the GPU (t6002) | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
+| `0050-sched-Export-the-sched_switch-tracepoint-to-modules.patch` | sched: export `sched_switch` (core hook) | [pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md) |
+| `0051-sched-Add-per-task-memory-demand-state-for-bandwidth.patch` | sched: `task_struct::mem_demand` (core hook) | [pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md) |
+| `0052-perf-core-Export-perf_event_read_local.patch` | perf: export `perf_event_read_local()` (core hook) | [pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md) |
+| `0053-PM-EM-Export-the-runtime-table-helpers.patch` | EM: export the runtime table helpers (core hook) | [pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md) |
+| `0054-soc-apple-cpu-memvote-Add-an-event-driven-engine-and.patch` | PMP: vote engine, `mode=cpufreq` | [pmp-memdemand.md](pmp-memdemand.md) |
+| `0055-soc-apple-cpu-memvote-Add-mode-task-following-each-t.patch` | PMP: `mode=task`, per-task demand | [pmp-memdemand.md](pmp-memdemand.md) |
+| `0056-soc-apple-cpu-memvote-Let-user-space-mark-tasks-and-.patch` | PMP: user-space hints (`hint=1`) | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
+| `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` | PMP: fabric/DRAM power in the energy model (`em=1`) | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)

@@ -279,6 +279,38 @@ On t6002 and t8112 the provider only registers when m1n1 started the PMP,
 so machines with Fedora's device trees see no change. t6000/t6001 device
 trees are byte-identical to before.
 
+### Policies for the CPU clusters' PMP requests, patches 0050-0057
+
+`apple-cpu-memvote` gets four more policies, each switchable at run time
+under `/sys/module/apple_cpu_memvote/parameters/`; the defaults
+(`mode=auto hint=0 em=0`) keep 0034's behaviour and arm none of them.
+Compile-tested only; the hardware test kit is
+[tests/pmp-memdemand/](../../tests/pmp-memdemand/README.md).
+
+- 0050-0053: core hooks, one per patch
+  ([docs/pmp-memdemand-core-hooks.md](../../docs/pmp-memdemand-core-hooks.md)):
+  `sched_switch` exported to modules; `task_struct::mem_demand` (a per-task
+  memory intensity and hint, hidden `SCHED_MEM_DEMAND`, no size change);
+  `perf_event_read_local()` exported; the runtime energy-model helpers
+  exported;
+- 0054: an event-driven engine and `mode=cpufreq`: memory-bound per ~1 ms
+  of a CPU's busy time (a cycle-counter overflow), the cluster's request
+  set by its frequency (`cpu_frequency` tracepoint, optional `freq_map`),
+  written by a SCHED_FIFO kthread, never from the context switch or an
+  interrupt; per-cluster `vote_stats`
+  ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md));
+- 0055: `mode=task`: a decaying per-task memory intensity, charged at
+  context switches and ticks, so the request follows a memory-bound task
+  to whichever cluster runs it, from the moment it is switched in;
+- 0056: `hint=1`: processes (`hint_pid`, inherited by children) and cgroup
+  paths (`hint_cgroups`, e.g. a systemd slice) marked memory-bound make
+  their cluster ask while they run, in any mode
+  ([docs/pmp-memdemand-hints.md](../../docs/pmp-memdemand-hints.md));
+- 0057: `em=1`: the fabric/DRAM power of the requests is added to the CPU
+  clusters' energy model for EAS (`em_power`; only the top step, 2.4 W, is
+  measured)
+  ([docs/pmp-memdemand-energy-model.md](../../docs/pmp-memdemand-energy-model.md)).
+
 ### Backports from mainline, patch 0040
 
 - 0040: btrfs verified a whole folio with fs-verity when only part of it
