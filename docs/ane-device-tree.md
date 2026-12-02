@@ -1,0 +1,77 @@
+# Neural Engine device tree on M1 Max and M1 Ultra
+
+The stock 7.3.4 tree has ANE power controllers but no device for the
+engine or its DARTs. Describe one engine on T6001 and one per die on
+T6002. The engine, all three DARTs and all six new power states per die
+are disabled. T8112 gets only the three identifiable DARTs, also disabled.
+This is a resource description; there is no board enablement or driver
+in the patch.
+
+## Resource contract
+
+| Consumer | Resource |
+|---|---|
+| Engine | `apple,t6001-ane` or `apple,t6002-ane`, only on the corresponding SoC; one `engine` window, die-local address `0x285c04000`, length `0x24000`; one `ane` IRQ, AIC level-high line 770 on this die |
+| Engine DMA | Three `iommus` entries in register-address order, stream 0 on each. Linux `apple-dart` owns all three banks and their shared level-high AIC line 771. The engine neither maps those windows nor masks their IRQ. |
+| Engine power | Five genpd references: `ane_sys_cpu`, `ane_set1` through `ane_set4`, all on this die. SET1–4 each depend on BASE; BASE depends on SET0; SET0 depends on `ane_sys_cpu`. |
+| Power-state readback | `apple,set-pmgr` is the die-local PMGR syscon phandle plus offset `0xc000`. Six 32-bit state words at offsets `0, 8, …, 0x28` can be read through the provider; writes belong to genpd. No overlapping `set` MMIO resource. |
+| DARTs on T6001/T6002 | `apple,t6000-dart`, three `0x4000` windows at die-local addresses `0x285800000`, `0x285810000`, `0x285820000`. First bank uses `ane_sys`, the other two `ane_sys_cpu`. |
+| DARTs on T8112 | `apple,t8112-dart`, `apple,t8110-dart`, three `0x4000` windows at `0x26b800000`, `0x26b810000`, `0x26b820000`; level-high AIC line 521, power domain `ane_sys`. |
+
+On T6002 the two sets of child addresses are identical. The `ranges` of
+the second bus translate them by `0x2000000000` and the second AIC cell
+selects die 1. The die-1 engine is therefore at physical `0x2285c04000`;
+its IOMMUs and PMGR references must stay on die 1 too.
+
+## Provenance
+
+* **Restore-tree interface facts.** For J314c and J375d, compare builds
+  22G74 and 26B131. Translate each ANE and DART `reg` through its bus
+  `ranges`, follow the interrupt parent and IOMMU mapper (stream 0),
+  and trace power gates to the PMGR devices and their parents. On both
+  SoCs the die-0 engine aperture starts at `0x284000000` and spans
+  `0x2000000`; its PMGR range ends just after the word at offset `0xc028`.
+  The restore trees give **bounds**, not the location of the task manager
+  within the aperture or the SET dependency order. For T8112 the DART
+  resources agree on J413 (22G74) and J473 (22G74 and 26B131).
+  A fourth `reg` on the DART group is not a fourth Linux IOMMU instance.
+* **Public implementation and hardware evidence.** The
+  [T600x overlay](https://github.com/joshuaswarren/omarchy-ane/blob/7a89630/packaging/dt/t600x-ane.dtsi)
+  and [T6002 die-1 overlay](https://github.com/joshuaswarren/omarchy-ane/blob/7a89630/packaging/dt/t6002-ane-die1.dts)
+  supply the narrower engine window, per-bank power requirements and
+  SET dependency tree. Their J316c test supplies evidence independent
+  of the J314c restore tree. SET5 would be outside the ANE's PMGR
+  range and was reported to time out. The public overlays license their
+  DTS as GPL-2.0+ OR MIT. The nodes here use that same licensing.
+* **Linux representation.** The base is Asahi Linux
+  `201be96df5654336bdcbe1da2103f193d7a0b940`. Its PMGR syscon already
+  covers `0x1c000` bytes; neither its size nor its existing power states
+  need changing. Its DART driver supports three DARTs per consumer and
+  requests a shared fault IRQ. The DART compatibles, power-domain labels,
+  interrupt cells and multi-die bus layout come from that tree.
+
+## Limits and alternatives
+
+The older [asahi-npu driver](https://github.com/aquarat/asahi-npu/blob/1ab46fd52aface5b121585e813a43b7883b43144/ane_drv.c)
+maps DART registers in the consumer and expects a `dart` IRQ there. A
+fallback compatible could let such a driver claim the device. These
+nodes instead require a driver that uses Linux's IOMMU, genpd and regmap
+interfaces. Do not enable a DART just to detect an engine: probe itself
+touches hardware. There is no firmware load, PMP report enable, direct
+DVFS or dashboard access, permanent power vote or reset sequence here.
+
+* Only the first physical instance per die is described. The additional
+  ANEs in unpruned T600x restore trees are not evidence of shipping units.
+* T8112's ANE aperture and IRQ 520 are identifiable, but not a verified
+  mailbox contract: the [published overlay](https://github.com/joshuaswarren/omarchy-ane/blob/7a89630/packaging/dt/t8112-ane.dts)
+  explicitly calls its send-empty IRQ a lab choice. Do not assign that
+  IRQ, expose the whole aperture over the DARTs, or use the T600x driver
+  for this device.
+* Neither T8103 nor T6000 has a restore tree in this comparison. Neither
+  inherits a node. Published T8103 constants alone were not used.
+* No hardware validation of this patch, including power transitions,
+  IRQ handling, DART fault containment, firmware state, PMP interaction
+  or suspend/resume. The existing PMP opt-in package checks stock DTB
+  hashes; a changed DTB needs separate validation there.
+
+Out of tree; no upstream submission or pull request.
