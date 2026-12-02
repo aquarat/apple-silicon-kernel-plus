@@ -65,6 +65,12 @@ static inline struct msr_ctx *file_to_msr_ctx(struct file *filp)
 
 struct msr_hw;
 
+/* Per-SoC constants (see msr_soc_* in msr.c). */
+struct msr_soc_data {
+	/* destination DMA tunable, written to all three destination planes */
+	u32 dst_dma_tunable;
+};
+
 struct msr_dev {
 	struct v4l2_device v4l2_dev;
 	struct v4l2_m2m_dev *m2m_dev;
@@ -80,9 +86,19 @@ struct msr_dev {
 	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
 	atomic_t job_active;
 	struct delayed_work watchdog;
-	/* the power domains, when the node has more than one */
+	/* NULL for compatibles without known constants: behave as before */
+	const struct msr_soc_data *soc;
+	/* power domains when the node has more than one: [0] block, [1] ASE core */
 	struct dev_pm_domain_list *pd_list;
+	bool ase_powered;
 };
+
+/* module parameters, see msr.c */
+extern int msr_ase_power;
+extern bool msr_dma_tunables;
+extern bool msr_macos_irq;
+extern int msr_quality;
+extern int msr_dda_mode;
 
 /* The block's own timeout is 500 ms (msr_hw_start); this is the backstop. */
 #define MSR_WATCHDOG_MS	2000

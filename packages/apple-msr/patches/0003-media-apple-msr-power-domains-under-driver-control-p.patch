@@ -1,0 +1,386 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 15:40:32 +0000
+Subject: [PATCH 3/4] media: apple: msr: power domains under driver control,
+ platform set-up steps
+
+Replace "attach all power domains": attach the node's domains without
+device links and link them to the device's runtime PM state ourselves,
+so the ASE core island can be left off or powered on its own. Switches
+(module parameters) for the steps the platform driver performs and this
+driver did not, for bring-up on SoCs where jobs do not complete yet:
+
+- ase_power: 0 keeps the ASE core off (non-ASE jobs run with it off on
+  the platform; only the ASE enable word 0x16000 is written), 1 links it
+  to the device (default; the configuration that works on t8112), 2
+  powers it at resume inside the block's hold bit (0x8 bit 8), the way
+  the platform changes the island's power.
+- dma_tunables: per-job DMA cache hints and tunables: source
+  0x204-0x210 = 0x0007d311, 0x214-0x220 = 0x707, 0x224-0x230 = 0x20;
+  destination 0x2e4-0x2ec = 0x000bd311, 0x2f0-0x2f8 = 0x0c0bd307,
+  0x2fc-0x304 = 0x04000720 (t6000) / 0x04000620 (t8112).
+- macos_irq: enable only the known interrupt sources (0x18 = 0x121b)
+  and acknowledge the status by writing it back to 0x1c.
+- id_latch: write 1 then 0 to the version register before reading it.
+
+Also reset the block at every runtime resume and log the debug status
+(0x9c) when a job times out. The steps apply to the t6000 and t8112
+compatibles only; others behave as before.
+
+Defaults are the t8112 working configuration (ase_power=1, the rest
+off). Offsets, values and ordering were obtained by reading the macOS
+13.5 scaler driver for interface facts only; no code was taken.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr-hw.c |  51 +++++++++++++++++++-
+ msr-hw.h |   3 ++
+ msr.c    | 142 +++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ msr.h    |  16 +++++++
+ 4 files changed, 205 insertions(+), 7 deletions(-)
+
+diff --git a/msr-hw.c b/msr-hw.c
+index b435a48..cb8ee19 100644
+--- a/msr-hw.c
++++ b/msr-hw.c
+@@ -259,9 +259,51 @@ static void configure_chroma_sampling(struct msr_ctx *ctx)
+ 	msr_writel(ctx, dst->subsampling | (1 << 4) | (1 << 16), reg + 0x100);
+ }
+ 
++/*
++ * DMA cache hints and DMA tunables. They sit between the plane dimensions and
++ * the plane sizes (source: four slots each, destination: three) and are
++ * written for every job; a block reset is not known to restore usable values.
++ */
++#define MSR_SRC_CACHE_HINT_A	0x204	/* 4 x 0x0007d311 */
++#define MSR_SRC_CACHE_HINT_B	0x214	/* 4 x 0x00000707 */
++#define MSR_SRC_DMA_TUNABLE	0x224	/* 4 x 0x00000020 */
++#define MSR_DST_CACHE_HINT_A	0x2e4	/* 3 x 0x000bd311 */
++#define MSR_DST_CACHE_HINT_B	0x2f0	/* 3 x 0x0c0bd307 */
++#define MSR_DST_DMA_TUNABLE	0x2fc	/* 3 x per SoC */
++
++static void configure_dma_tunables(struct msr_ctx *ctx)
++{
++	const struct msr_soc_data *soc = ctx->msr->soc;
++	int i;
++
++	if (!soc || !msr_dma_tunables)
++		return;
++
++	for (i = 0; i < 4; i++) {
++		msr_writel(ctx, 0x0007d311, MSR_SRC_CACHE_HINT_A + i * 4);
++		msr_writel(ctx, 0x00000707, MSR_SRC_CACHE_HINT_B + i * 4);
++		msr_writel(ctx, 0x00000020, MSR_SRC_DMA_TUNABLE + i * 4);
++	}
++	for (i = 0; i < 3; i++) {
++		msr_writel(ctx, 0x000bd311, MSR_DST_CACHE_HINT_A + i * 4);
++		msr_writel(ctx, 0x0c0bd307, MSR_DST_CACHE_HINT_B + i * 4);
++		msr_writel(ctx, soc->dst_dma_tunable, MSR_DST_DMA_TUNABLE + i * 4);
++	}
++}
++
+ static void configure_ase(struct msr_ctx *ctx)
+ {
+-	/* why does it deserve its on power domain?? */
++	/*
++	 * The ASE (edge enhancement) core has its own power island. Its
++	 * enable word at 0x16000 is outside it and is written for every job;
++	 * the ASE's own registers are only touched while the island is on.
++	 * With the island off the block runs non-ASE jobs, which is how jobs
++	 * that do not use the ASE run anyway.
++	 */
++	if (!ctx->msr->ase_powered) {
++		msr_writel(ctx, 0x0, 0x16000);
++		return;
++	}
+ 
+ 	/* ASE enhancement */
+ 	msr_writel(ctx, 0, 0x16800);
+@@ -406,7 +448,8 @@ static void msr_hw_start(struct msr_ctx *ctx,
+ 	writel(1, msr->base + 0x4);
+ 	writel(0, msr->base + 0x4);
+ 
+-	msr_writel(ctx, 0xffffffff, 0x18); /* enable irq */
++	/* enable irq: done, timeout, read/write, decompression and AXI errors */
++	msr_writel(ctx, msr_macos_irq ? MSR_IRQ_MASK : 0xffffffff, 0x18);
+ 
+ 	/* transform config */
+ 	msr_writel(ctx, (ctx->rotate / 90) | ctx->hflip << 2 | ctx->vflip << 3,
+@@ -415,6 +458,8 @@ static void msr_hw_start(struct msr_ctx *ctx,
+ 	configure_fmt(ctx, src, &ctx->src);
+ 	configure_fmt(ctx, dst, &ctx->dst);
+ 
++	configure_dma_tunables(ctx);
++
+ 	/* pixel averaging 1 and 2 does the same? */
+ 	msr_writel(ctx, 0, 0xe4);
+ 
+@@ -464,6 +509,8 @@ static bool msr_handle_irq(struct msr_dev *msr)
+ 			MSR_IRQ_WRITE_ERR | MSR_IRQ_DECOMP_ERR |
+ 			MSR_IRQ_CTX_SWITCH | MSR_IRQ_AXI_ERR);
+ 
++	if (msr_macos_irq)
++		writel(i, msr->base + 0x1c); /* acknowledge (write 1 to clear) */
+ 	writel(0, msr->base + 0x18); /* disable irq */
+ 	msr_dbg(2, msr, "IRQ: GLBL_IRQSTS: %8x CTRL_DBGSTS: %8x\n",
+ 		i, readl(msr->base + 0x9c));
+diff --git a/msr-hw.h b/msr-hw.h
+index 2d6106b..e6a3ecd 100644
+--- a/msr-hw.h
++++ b/msr-hw.h
+@@ -28,6 +28,9 @@
+ #define MSR_IRQ_DECOMP_ERR	BIT(9)
+ #define MSR_IRQ_CTX_SWITCH	BIT(10)
+ #define MSR_IRQ_AXI_ERR		BIT(12)
++#define MSR_IRQ_MASK		(MSR_IRQ_DONE | MSR_IRQ_DBGSTS_ERR | \
++				 MSR_IRQ_READ_ERR | MSR_IRQ_WRITE_ERR | \
++				 MSR_IRQ_DECOMP_ERR | MSR_IRQ_AXI_ERR)
+ 
+ /* XXX: what does 1 do? */
+ #define MSR_TIMEOUT_MILLIS(t)	FIELD_PREP(GENMASK(31, 1), (t) * 200000)
+diff --git a/msr.c b/msr.c
+index c67f35b..dce3c82 100644
+--- a/msr.c
++++ b/msr.c
+@@ -16,7 +16,9 @@
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
++#include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
+ #include <linux/reset.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+@@ -35,6 +37,62 @@
+ int debug;
+ module_param(debug, int, 0644);
+ 
++/*
++ * Bring-up switches. The defaults are the configuration that works on t8112
++ * (M2): both power domains follow the device, none of the extra steps. The
++ * other settings are what the platform driver does, for t600x bring-up; change
++ * one per test run.
++ */
++int msr_ase_power = 1;
++module_param_named(ase_power, msr_ase_power, int, 0444);
++MODULE_PARM_DESC(ase_power, "ASE core power: 0 off, 1 follows the device (default), 2 on with the hold handshake");
++bool msr_dma_tunables;
++module_param_named(dma_tunables, msr_dma_tunables, bool, 0444);
++MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every job (t6000/t8112)");
++bool msr_macos_irq;
++module_param_named(macos_irq, msr_macos_irq, bool, 0444);
++MODULE_PARM_DESC(macos_irq, "enable only the known interrupt sources and acknowledge them");
++static bool msr_id_latch;
++module_param_named(id_latch, msr_id_latch, bool, 0444);
++MODULE_PARM_DESC(id_latch, "write 1 then 0 to the version register before reading it");
++
++static const struct msr_soc_data msr_t6000_data = {
++	.dst_dma_tunable = 0x04000720,
++};
++
++static const struct msr_soc_data msr_t8112_data = {
++	.dst_dma_tunable = 0x04000620,
++};
++
++#define MSR_CTRL_HOLD		0x8
++#define MSR_CTRL_HOLD_ASE	BIT(8)
++
++/*
++ * The platform driver powers the ASE core only for jobs that use it, and
++ * holds the block's side of the ASE interface (MSR_CTRL_HOLD_ASE) around
++ * every change of the island's power.
++ */
++static int msr_ase_set_power(struct msr_dev *msr, bool on)
++{
++	struct device *ase;
++	int ret = 0;
++
++	if (msr_ase_power != 2 || !msr->pd_list || msr->pd_list->num_pds < 2 ||
++	    msr->ase_powered == on)
++		return 0;
++
++	ase = msr->pd_list->pd_devs[1];
++	writel(MSR_CTRL_HOLD_ASE, msr->base + MSR_CTRL_HOLD);
++	if (on)
++		ret = pm_runtime_resume_and_get(ase);
++	else
++		pm_runtime_put_sync(ase);
++	writel(0, msr->base + MSR_CTRL_HOLD);
++	if (!ret)
++		msr->ase_powered = on;
++	return ret;
++}
++
+ static void device_run(void *prv)
+ {
+ 	struct msr_ctx *ctx = prv;
+@@ -108,8 +166,8 @@ static void msr_watchdog(struct work_struct *work)
+ 
+ 	if (atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
+ 		return;
+-	dev_err(msr->dev, "job timed out (status %#x), resetting\n",
+-		readl(msr->base + 0x1c));
++	dev_err(msr->dev, "job timed out (status %#x, debug %#x), resetting\n",
++		readl(msr->base + 0x1c), readl(msr->base + 0x9c));
+ 	writel(0, msr->base + 0x18);
+ 	writel(1, msr->base + 0x4);
+ 	writel(0, msr->base + 0x4);
+@@ -879,6 +937,55 @@ static int msr_disable_multicore(struct device *dev)
+ 	return 0;
+ }
+ 
++static void msr_unlink_power_domains(void *data)
++{
++	struct msr_dev *msr = data;
++	unsigned int i;
++
++	if (msr->ase_powered && msr_ase_power == 2)
++		pm_runtime_put_sync(msr->pd_list->pd_devs[1]);
++	for (i = 0; i < msr->pd_list->num_pds; i++)
++		device_link_remove(msr->dev, msr->pd_list->pd_devs[i]);
++}
++
++/*
++ * The node lists the block's domain (or its PMP report entry) and the ASE
++ * core. The driver core attaches nothing for a device with several domains.
++ * Attach both without links, then link the block's domain to the device's
++ * runtime PM state; the ASE core follows ase_power.
++ */
++static int msr_attach_power_domains(struct msr_dev *msr)
++{
++	struct dev_pm_domain_attach_data pd_data = {
++		.pd_flags = PD_FLAG_NO_DEV_LINK,
++	};
++	struct device *dev = msr->dev;
++	unsigned int i;
++	int ret;
++
++	if (of_count_phandle_with_args(dev->of_node, "power-domains",
++				       "#power-domain-cells") < 2)
++		return 0;
++
++	ret = devm_pm_domain_attach_list(dev, &pd_data, &msr->pd_list);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "failed to attach power domains\n");
++	if (!msr->pd_list)
++		return 0;
++
++	for (i = 0; i < msr->pd_list->num_pds; i++) {
++		if (i == 1 && msr_ase_power != 1)
++			continue;
++		if (!device_link_add(dev, msr->pd_list->pd_devs[i],
++				     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME))
++			return dev_err_probe(dev, -EINVAL,
++					     "failed to link power domain %u\n", i);
++	}
++	msr->ase_powered = msr_ase_power == 1;
++
++	return devm_add_action_or_reset(dev, msr_unlink_power_domains, msr);
++}
++
+ static int msr_probe(struct platform_device *pdev)
+ {
+ 	struct msr_dev *msr;
+@@ -904,6 +1011,14 @@ static int msr_probe(struct platform_device *pdev)
+ 	atomic_set(&msr->job_active, 0);
+ 	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
+ 
++	msr->soc = device_get_match_data(&pdev->dev);
++	msr->ase_powered = true;
++	if (msr->soc) {
++		ret = msr_attach_power_domains(msr);
++		if (ret)
++			return ret;
++	}
++
+ 	pm_runtime_enable(msr->dev);
+ 
+ 	msr->base = devm_platform_ioremap_resource_byname(pdev, "base");
+@@ -959,6 +1074,11 @@ static int msr_probe(struct platform_device *pdev)
+ 	if (ret < 0)
+ 		goto rel_m2m;
+ 
++	/* the platform driver writes 1 then 0 here before reading the version */
++	if (msr->soc && msr_id_latch) {
++		writel(1, msr->base);
++		writel(0, msr->base);
++	}
+ 	msr->hw->get_version(msr);
+ 
+ 	v4l2_info(&msr->v4l2_dev, "HW Version: %x\n", msr->version);
+@@ -1005,12 +1125,24 @@ static void msr_remove(struct platform_device *pdev)
+ 
+ static int __maybe_unused msr_runtime_suspend(struct device *dev)
+ {
++	struct msr_dev *msr = dev_get_drvdata(dev);
++
++	if (!msr || !msr->soc)
++		return 0;
++	msr_ase_set_power(msr, false);
+ 	return 0;
+ }
+ 
+ static int __maybe_unused msr_runtime_resume(struct device *dev)
+ {
+-	return 0;
++	struct msr_dev *msr = dev_get_drvdata(dev);
++	if (!msr || !msr->soc)
++		return 0;
++
++	/* as after power-up on the platform: reset */
++	writel(1, msr->base + 0x4);
++	writel(0, msr->base + 0x4);
++	return msr_ase_set_power(msr, true);
+ }
+ 
+ static const struct dev_pm_ops msr_pm = {
+@@ -1022,9 +1154,9 @@ static const struct dev_pm_ops msr_pm = {
+ 
+ static const struct of_device_id msr_dev_match[] = {
+ 	// { .compatible = "apple,t8103-msr", },
+-	{ .compatible = "apple,t8112-msr", },
++	{ .compatible = "apple,t8112-msr", .data = &msr_t8112_data },
+ 	{ .compatible = "apple,t8122-msr", },
+-	{ .compatible = "apple,t6000-msr", },
++	{ .compatible = "apple,t6000-msr", .data = &msr_t6000_data },
+ 	{ .compatible = "apple,t6020-msr", },
+ 	{ .compatible = "apple,t6030-msr", },
+ 	{ .compatible = "apple,t6031-msr", },
+diff --git a/msr.h b/msr.h
+index ac0a755..be12377 100644
+--- a/msr.h
++++ b/msr.h
+@@ -65,6 +65,12 @@ static inline struct msr_ctx *file_to_msr_ctx(struct file *filp)
+ 
+ struct msr_hw;
+ 
++/* Per-SoC constants (see msr_soc_* in msr.c). */
++struct msr_soc_data {
++	/* destination DMA tunable, written to all three destination planes */
++	u32 dst_dma_tunable;
++};
++
+ struct msr_dev {
+ 	struct v4l2_device v4l2_dev;
+ 	struct v4l2_m2m_dev *m2m_dev;
+@@ -80,8 +86,18 @@ struct msr_dev {
+ 	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
+ 	atomic_t job_active;
+ 	struct delayed_work watchdog;
++	/* NULL for compatibles without known constants: behave as before */
++	const struct msr_soc_data *soc;
++	/* power domains when the node has more than one: [0] block, [1] ASE core */
++	struct dev_pm_domain_list *pd_list;
++	bool ase_powered;
+ };
+ 
++/* module parameters, see msr.c */
++extern int msr_ase_power;
++extern bool msr_dma_tunables;
++extern bool msr_macos_irq;
++
+ /* The block's own timeout is 500 ms (msr_hw_start); this is the backstop. */
+ #define MSR_WATCHDOG_MS	2000
+ 

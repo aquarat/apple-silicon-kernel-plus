@@ -33,7 +33,9 @@
  * PMP report entry pmp-msr0 replaces msr0 as the first domain). A domain
  * nothing referenced has no phandle; one is assigned.
  *
- * t6000 and t6001 (one die, /soc); t6002 die 0 (/soc@200000000, same child
+ * t8112 (M2) gets its own node (msr@263000000, interrupts 733/735, DART 734,
+ * domains msr / msr_ase_core, report pmp-msr), as in Apple's tree and the Asahi
+ * 7.3 tree. t6000 and t6001 (one die, /soc); t6002 die 0 (/soc@200000000, same child
  * addresses and labels) only with t6002=1, as it has not run on hardware.
  * The overlay cannot be removed: there
  * is no module_exit, because unbinding the DART from a powered-down block can
@@ -146,24 +148,67 @@ static int ensure_phandle(struct device_node *np, phandle *next, phandle *out)
 
 static const char * const msr_reg_names[] = { "base", "piodma", "dpe" };
 static const char * const msr_irq_names[] = { "base", "piodma" };
-static const char * const dart_compat[] = { "apple,t6000-dart", "apple,t8110-dart" };
+
+/* What differs between the SoCs this overlay knows. */
+struct msr_ov_soc {
+	const char *msr_name, *dart_name, *msr_compat;
+	const char *dart_compat[2];
+	u32 msr_reg[12], dart_reg[4];
+	u32 irq_base, irq_piodma, irq_dart;
+	const char *pd_block, *pd_report, *pd_ase;
+};
+
+static const struct msr_ov_soc msr_ov_t600x = {
+	.msr_name = "msr@40b000000", .dart_name = "iommu@40b200000",
+	.msr_compat = "apple,t6000-msr",
+	.dart_compat = { "apple,t6000-dart", "apple,t8110-dart" },
+	.msr_reg = { 0x4, 0x0b000000, 0x0, 0x28000, 0x4, 0x0b210000, 0x0, 0x4000,
+		     0x4, 0x0b204000, 0x0, 0x4000 },
+	.dart_reg = { 0x4, 0x0b200000, 0x0, 0x4000 },
+	.irq_base = 1085, .irq_piodma = 1087, .irq_dart = 1086,
+	.pd_block = "msr0", .pd_report = "pmp-msr0", .pd_ase = "msr0_ase_core",
+};
+
+/* Apple's t8112 device tree and the Asahi 7.3 tree agree on these. */
+static const struct msr_ov_soc msr_ov_t8112 = {
+	.msr_name = "msr@263000000", .dart_name = "iommu@263200000",
+	.msr_compat = "apple,t8112-msr",
+	.dart_compat = { "apple,t8112-dart", "apple,t8110-dart" },
+	.msr_reg = { 0x2, 0x63000000, 0x0, 0x28000, 0x2, 0x63210000, 0x0, 0x4000,
+		     0x2, 0x63204000, 0x0, 0x4000 },
+	.dart_reg = { 0x2, 0x63200000, 0x0, 0x4000 },
+	.irq_base = 733, .irq_piodma = 735, .irq_dart = 734,
+	.pd_block = "msr", .pd_report = "pmp-msr", .pd_ase = "msr_ase_core",
+};
+
+/* AIC2 specifier: <AIC_IRQ [die] irq IRQ_TYPE_LEVEL_HIGH>, die 0 */
+static unsigned int aic_spec(u32 *out, u32 cells, u32 irq)
+{
+	unsigned int n = 0;
+
+	out[n++] = 0;
+	if (cells == 4)
+		out[n++] = 0;
+	out[n++] = irq;
+	out[n++] = 4;
+	return n;
+}
 
 static int __init msr_overlay_init(void)
 {
-	static const u32 msr_reg[] = {
-		0x4, 0x0b000000, 0x0, 0x28000,
-		0x4, 0x0b210000, 0x0, 0x4000,
-		0x4, 0x0b204000, 0x0, 0x4000,
-	};
-	static const u32 dart_reg[] = { 0x4, 0x0b200000, 0x0, 0x4000 };
+	const struct msr_ov_soc *d = &msr_ov_t600x;
 	struct device_node *soc = NULL, *aic = NULL, *pd0 = NULL, *pd1 = NULL;
 	struct device_node *ps = NULL, *msr, *dart, *np;
 	phandle next, aic_ph, pd0_ph, pd1_ph, ps_ph, dart_ph;
 	u32 irqs[8], dart_irq[4], iommus[4], pds[2];
-	u32 acells, scells;
+	u32 acells, scells, icells;
+	unsigned int n;
 	int ret;
 
-	if (of_machine_is_compatible("apple,t6002")) {
+	if (of_machine_is_compatible("apple,t8112")) {
+		d = &msr_ov_t8112;
+		soc = of_find_node_by_path("/soc");
+	} else if (of_machine_is_compatible("apple,t6002")) {
 		/* die 0's bus; the same child addresses, interrupts and labels */
 		if (!t6002) {
 			pr_err("msr-overlay: t6002 has not been tested; load with t6002=1 to try\n");
@@ -174,7 +219,7 @@ static int __init msr_overlay_init(void)
 		   of_machine_is_compatible("apple,t6001")) {
 		soc = of_find_node_by_path("/soc");
 	} else {
-		pr_err("msr-overlay: only t6000/t6001 (and t6002 die 0) are supported\n");
+		pr_err("msr-overlay: only t6000/t6001/t8112 (and t6002 die 0) are supported\n");
 		return -ENODEV;
 	}
 	if (!soc)
@@ -187,8 +232,8 @@ static int __init msr_overlay_init(void)
 		goto out;
 	}
 	for_each_child_of_node(soc, np) {
-		if (!strcmp(np->full_name, "msr@40b000000") ||
-		    !strcmp(np->full_name, "iommu@40b200000")) {
+		if (!strcmp(np->full_name, d->msr_name) ||
+		    !strcmp(np->full_name, d->dart_name)) {
 			pr_err("msr-overlay: %pOF already exists; nothing to do\n", np);
 			of_node_put(np);
 			ret = -EEXIST;
@@ -197,30 +242,32 @@ static int __init msr_overlay_init(void)
 	}
 
 	aic = of_find_compatible_node(NULL, NULL, "apple,aic2");
-	if (!aic || !of_property_read_bool(aic, "interrupt-controller")) {
-		pr_err("msr-overlay: no apple,aic2 interrupt controller\n");
+	if (!aic || !of_property_read_bool(aic, "interrupt-controller") ||
+	    of_property_read_u32(aic, "#interrupt-cells", &icells) ||
+	    (icells != 3 && icells != 4)) {
+		pr_err("msr-overlay: no usable apple,aic2 interrupt controller\n");
 		ret = -ENODEV;
 		goto out;
 	}
-	/* The DART always sits on ps_msr0; the MSR's first domain may be the PMP entry. */
-	ps = find_pd("msr0");
+	/* The DART always sits on the block's domain; the MSR's first may be the PMP entry. */
+	ps = find_pd(d->pd_block);
 	if (IS_ERR(ps)) {
 		ret = PTR_ERR(ps);
 		ps = NULL;
 		goto out;
 	}
 	if (pmp && pmp_enable_report) {
-		ret = enable_report("pmp-msr0");
+		ret = enable_report(d->pd_report);
 		if (ret)
 			goto out;
 	}
-	pd0 = find_pd(pmp ? "pmp-msr0" : "msr0");
+	pd0 = find_pd(pmp ? d->pd_report : d->pd_block);
 	if (IS_ERR(pd0)) {
 		ret = PTR_ERR(pd0);
 		pd0 = NULL;
 		goto out;
 	}
-	pd1 = find_pd("msr0_ase_core");
+	pd1 = find_pd(d->pd_ase);
 	if (IS_ERR(pd1)) {
 		ret = PTR_ERR(pd1);
 		pd1 = NULL;
@@ -238,21 +285,18 @@ static int __init msr_overlay_init(void)
 	dart_ph = next++;
 
 	/* The DART first, so it is there when the MSR device looks for it. */
-	dart = of_changeset_create_node(&ocs, soc, "iommu@40b200000");
+	dart = of_changeset_create_node(&ocs, soc, d->dart_name);
 	if (!dart) {
 		ret = -ENOMEM;
 		goto out_cs;
 	}
-	dart_irq[0] = 0;	/* AIC_IRQ */
-	dart_irq[1] = 0;	/* die 0 */
-	dart_irq[2] = 1086;
-	dart_irq[3] = 4;	/* IRQ_TYPE_LEVEL_HIGH */
-	ret = of_changeset_add_prop_string_array(&ocs, dart, "compatible", dart_compat,
-						 ARRAY_SIZE(dart_compat));
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, dart, "reg", dart_reg,
-						     ARRAY_SIZE(dart_reg));
+	n = aic_spec(dart_irq, icells, d->irq_dart);
+	ret = of_changeset_add_prop_string_array(&ocs, dart, "compatible", d->dart_compat,
+						 ARRAY_SIZE(d->dart_compat));
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, dart, "reg", d->dart_reg,
+						     ARRAY_SIZE(d->dart_reg));
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "interrupt-parent", aic_ph);
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, dart, "interrupts", dart_irq, 4);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, dart, "interrupts", dart_irq, n);
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "power-domains", ps_ph);
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "#iommu-cells", 1);
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "phandle", dart_ph);
@@ -272,25 +316,25 @@ static int __init msr_overlay_init(void)
 	dart_applied = true;
 
 	of_changeset_init(&ocs_msr);
-	msr = of_changeset_create_node(&ocs_msr, soc, "msr@40b000000");
+	msr = of_changeset_create_node(&ocs_msr, soc, d->msr_name);
 	if (!msr) {
 		ret = -ENOMEM;
 		goto out_cs;
 	}
-	irqs[0] = 0; irqs[1] = 0; irqs[2] = 1085; irqs[3] = 4;
-	irqs[4] = 0; irqs[5] = 0; irqs[6] = 1087; irqs[7] = 4;
+	n = aic_spec(irqs, icells, d->irq_base);
+	n += aic_spec(irqs + n, icells, d->irq_piodma);
 	iommus[0] = dart_ph; iommus[1] = 0;
 	iommus[2] = dart_ph; iommus[3] = 1;
 	pds[0] = pd0_ph;
 	pds[1] = pd1_ph;
-	ret = of_changeset_add_prop_string(&ocs_msr, msr, "compatible", "apple,t6000-msr");
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "reg", msr_reg,
-						     ARRAY_SIZE(msr_reg));
+	ret = of_changeset_add_prop_string(&ocs_msr, msr, "compatible", d->msr_compat);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "reg", d->msr_reg,
+						     ARRAY_SIZE(d->msr_reg));
 	ret = ret ?: of_changeset_add_prop_string_array(&ocs_msr, msr, "reg-names",
 							msr_reg_names,
 							ARRAY_SIZE(msr_reg_names));
 	ret = ret ?: of_changeset_add_prop_u32(&ocs_msr, msr, "interrupt-parent", aic_ph);
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "interrupts", irqs, 8);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "interrupts", irqs, n);
 	ret = ret ?: of_changeset_add_prop_string_array(&ocs_msr, msr, "interrupt-names",
 							msr_irq_names,
 							ARRAY_SIZE(msr_irq_names));
@@ -324,5 +368,5 @@ out:
 }
 module_init(msr_overlay_init);
 
-MODULE_DESCRIPTION("Add the t6000/t6001 MSR scaler node to a device tree that lacks it");
+MODULE_DESCRIPTION("Add the t6000/t6001/t8112 MSR scaler node to a device tree that lacks it");
 MODULE_LICENSE("GPL");

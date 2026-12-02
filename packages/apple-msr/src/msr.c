@@ -18,6 +18,7 @@
 #include <linux/of.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/reset.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -35,6 +36,68 @@
 
 int debug;
 module_param(debug, int, 0644);
+
+/*
+ * Bring-up switches. The defaults are the configuration that works on t8112
+ * (M2): both power domains follow the device, none of the extra steps. The
+ * other settings are what the platform driver does, for t600x bring-up; change
+ * one per test run.
+ */
+int msr_ase_power = 1;
+module_param_named(ase_power, msr_ase_power, int, 0444);
+MODULE_PARM_DESC(ase_power, "ASE core power: 0 off, 1 follows the device (default), 2 on with the hold handshake");
+bool msr_dma_tunables;
+module_param_named(dma_tunables, msr_dma_tunables, bool, 0444);
+MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every job (t6000/t8112)");
+bool msr_macos_irq;
+module_param_named(macos_irq, msr_macos_irq, bool, 0444);
+MODULE_PARM_DESC(macos_irq, "enable only the known interrupt sources and acknowledge them");
+int msr_quality = 1;
+module_param_named(quality, msr_quality, int, 0644);
+MODULE_PARM_DESC(quality, "0 old filters and chroma path; 1 (default) Lanczos filters, native 4:2:0 chroma, cubic chroma upsampling, Cb/Cr offset fix");
+int msr_dda_mode;
+module_param_named(dda_mode, msr_dda_mode, int, 0644);
+MODULE_PARM_DESC(dda_mode, "with quality=1: 0 centre-aligned DDA start (default), 1 zero");
+static bool msr_id_latch;
+module_param_named(id_latch, msr_id_latch, bool, 0444);
+MODULE_PARM_DESC(id_latch, "write 1 then 0 to the version register before reading it");
+
+static const struct msr_soc_data msr_t6000_data = {
+	.dst_dma_tunable = 0x04000720,
+};
+
+static const struct msr_soc_data msr_t8112_data = {
+	.dst_dma_tunable = 0x04000620,
+};
+
+#define MSR_CTRL_HOLD		0x8
+#define MSR_CTRL_HOLD_ASE	BIT(8)
+
+/*
+ * The platform driver powers the ASE core only for jobs that use it, and
+ * holds the block's side of the ASE interface (MSR_CTRL_HOLD_ASE) around
+ * every change of the island's power.
+ */
+static int msr_ase_set_power(struct msr_dev *msr, bool on)
+{
+	struct device *ase;
+	int ret = 0;
+
+	if (msr_ase_power != 2 || !msr->pd_list || msr->pd_list->num_pds < 2 ||
+	    msr->ase_powered == on)
+		return 0;
+
+	ase = msr->pd_list->pd_devs[1];
+	writel(MSR_CTRL_HOLD_ASE, msr->base + MSR_CTRL_HOLD);
+	if (on)
+		ret = pm_runtime_resume_and_get(ase);
+	else
+		pm_runtime_put_sync(ase);
+	writel(0, msr->base + MSR_CTRL_HOLD);
+	if (!ret)
+		msr->ase_powered = on;
+	return ret;
+}
 
 static void device_run(void *prv)
 {
@@ -109,8 +172,8 @@ static void msr_watchdog(struct work_struct *work)
 
 	if (atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
 		return;
-	dev_err(msr->dev, "job timed out (status %#x), resetting\n",
-		readl(msr->base + 0x1c));
+	dev_err(msr->dev, "job timed out (status %#x, debug %#x), resetting\n",
+		readl(msr->base + 0x1c), readl(msr->base + 0x9c));
 	writel(0, msr->base + 0x18);
 	writel(1, msr->base + 0x4);
 	writel(0, msr->base + 0x4);
@@ -880,6 +943,55 @@ static int msr_disable_multicore(struct device *dev)
 	return 0;
 }
 
+static void msr_unlink_power_domains(void *data)
+{
+	struct msr_dev *msr = data;
+	unsigned int i;
+
+	if (msr->ase_powered && msr_ase_power == 2)
+		pm_runtime_put_sync(msr->pd_list->pd_devs[1]);
+	for (i = 0; i < msr->pd_list->num_pds; i++)
+		device_link_remove(msr->dev, msr->pd_list->pd_devs[i]);
+}
+
+/*
+ * The node lists the block's domain (or its PMP report entry) and the ASE
+ * core. The driver core attaches nothing for a device with several domains.
+ * Attach both without links, then link the block's domain to the device's
+ * runtime PM state; the ASE core follows ase_power.
+ */
+static int msr_attach_power_domains(struct msr_dev *msr)
+{
+	struct dev_pm_domain_attach_data pd_data = {
+		.pd_flags = PD_FLAG_NO_DEV_LINK,
+	};
+	struct device *dev = msr->dev;
+	unsigned int i;
+	int ret;
+
+	if (of_count_phandle_with_args(dev->of_node, "power-domains",
+				       "#power-domain-cells") < 2)
+		return 0;
+
+	ret = devm_pm_domain_attach_list(dev, &pd_data, &msr->pd_list);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "failed to attach power domains\n");
+	if (!msr->pd_list)
+		return 0;
+
+	for (i = 0; i < msr->pd_list->num_pds; i++) {
+		if (i == 1 && msr_ase_power != 1)
+			continue;
+		if (!device_link_add(dev, msr->pd_list->pd_devs[i],
+				     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME))
+			return dev_err_probe(dev, -EINVAL,
+					     "failed to link power domain %u\n", i);
+	}
+	msr->ase_powered = msr_ase_power == 1;
+
+	return devm_add_action_or_reset(dev, msr_unlink_power_domains, msr);
+}
+
 static int msr_probe(struct platform_device *pdev)
 {
 	struct msr_dev *msr;
@@ -905,17 +1017,13 @@ static int msr_probe(struct platform_device *pdev)
 	atomic_set(&msr->job_active, 0);
 	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
 
-	/*
-	 * The MSR has two power domains (the block, or its PMP report entry,
-	 * and the ASE core). The driver core attaches a single domain by
-	 * itself but leaves a device with several unattached, so without this
-	 * runtime PM powered nothing: jobs started on a block whose ASE core
-	 * was off and never completed. Link every domain to the device's
-	 * runtime PM state. A tree with one domain is attached already.
-	 */
-	ret = devm_pm_domain_attach_list(&pdev->dev, NULL, &msr->pd_list);
-	if (ret < 0 && ret != -EEXIST)
-		return dev_err_probe(&pdev->dev, ret, "failed to attach power domains\n");
+	msr->soc = device_get_match_data(&pdev->dev);
+	msr->ase_powered = true;
+	if (msr->soc) {
+		ret = msr_attach_power_domains(msr);
+		if (ret)
+			return ret;
+	}
 
 	pm_runtime_enable(msr->dev);
 
@@ -972,6 +1080,11 @@ static int msr_probe(struct platform_device *pdev)
 	if (ret < 0)
 		goto rel_m2m;
 
+	/* the platform driver writes 1 then 0 here before reading the version */
+	if (msr->soc && msr_id_latch) {
+		writel(1, msr->base);
+		writel(0, msr->base);
+	}
 	msr->hw->get_version(msr);
 
 	v4l2_info(&msr->v4l2_dev, "HW Version: %x\n", msr->version);
@@ -1018,12 +1131,24 @@ static void msr_remove(struct platform_device *pdev)
 
 static int __maybe_unused msr_runtime_suspend(struct device *dev)
 {
+	struct msr_dev *msr = dev_get_drvdata(dev);
+
+	if (!msr || !msr->soc)
+		return 0;
+	msr_ase_set_power(msr, false);
 	return 0;
 }
 
 static int __maybe_unused msr_runtime_resume(struct device *dev)
 {
-	return 0;
+	struct msr_dev *msr = dev_get_drvdata(dev);
+	if (!msr || !msr->soc)
+		return 0;
+
+	/* as after power-up on the platform: reset */
+	writel(1, msr->base + 0x4);
+	writel(0, msr->base + 0x4);
+	return msr_ase_set_power(msr, true);
 }
 
 static const struct dev_pm_ops msr_pm = {
@@ -1035,9 +1160,9 @@ static const struct dev_pm_ops msr_pm = {
 
 static const struct of_device_id msr_dev_match[] = {
 	// { .compatible = "apple,t8103-msr", },
-	{ .compatible = "apple,t8112-msr", },
+	{ .compatible = "apple,t8112-msr", .data = &msr_t8112_data },
 	{ .compatible = "apple,t8122-msr", },
-	{ .compatible = "apple,t6000-msr", },
+	{ .compatible = "apple,t6000-msr", .data = &msr_t6000_data },
 	{ .compatible = "apple,t6020-msr", },
 	{ .compatible = "apple,t6030-msr", },
 	{ .compatible = "apple,t6031-msr", },
