@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Adds the MSR scaler node on t6000/t6001 machines whose boot device tree
+# lacks it (see msr-overlay-load). Not enabled by the package:
+#   systemctl enable --now apple-msr-overlay.service
+[Unit]
+Description=Add the Apple MSR scaler to the device tree when it is missing
+ConditionPathExists=/proc/device-tree/soc
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/apple-msr/msr-overlay-load
+
+[Install]
+WantedBy=multi-user.target

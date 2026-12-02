@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Out-of-tree build of drivers/media/platform/apple/msr (AsahiLinux/linux)
+# and of the msr-overlay helper (overlay/). Mirrors the in-tree Makefile; the
+# in-tree symbol is CONFIG_VIDEO_APPLE_MSR=m, forced to obj-m here.
+apple-msr-y := msr.o msr-hw.o msr-hw-tlb.o
+obj-m += apple-msr.o
+obj-m += overlay/

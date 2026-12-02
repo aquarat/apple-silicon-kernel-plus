@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# msr-overlay-load: add the MSR scaler node to the running device tree when
+# the boot device tree has none (t6000/t6001 only), so apple-msr can bind.
+# Does nothing when the node is there already or on another SoC.
+# Run by apple-msr-overlay.service; safe to run by hand, once per boot.
+set -eu
+dt=/proc/device-tree
+compat=$(tr '\0' ' ' < "$dt/compatible")
+case " $compat " in
+*" apple,t6000 "*|*" apple,t6001 "*) ;;
+*) echo "msr-overlay-load: not a t6000/t6001 ($compat); nothing to do"; exit 0 ;;
+esac
+for n in "$dt"/soc/msr@*; do
+	if [ -e "$n/compatible" ]; then
+		echo "msr-overlay-load: $n is in the device tree already; nothing to do"
+		exit 0
+	fi
+done
+exec modprobe msr-overlay

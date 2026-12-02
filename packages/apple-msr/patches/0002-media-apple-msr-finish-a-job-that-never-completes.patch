@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:27:55 +0000
+Subject: [PATCH 2/2] media: apple: msr: finish a job that never completes
+
+The completion interrupt is requested IRQF_SHARED, and the handler
+dereferenced the current m2m context unconditionally: an interrupt with
+no job on the hardware would oops. And a job whose interrupt never came
+(the block wedged, a fault the status register does not report) held
+the m2m device forever; STREAMOFF and close then wait for it in an
+uninterruptible sleep.
+
+Track whether a job is on the hardware. The interrupt handler returns
+IRQ_NONE when none is, and a two-second watchdog (the block's own
+timeout is 500 ms) fails the job, masks the interrupt and resets the
+block so the next job can run. Whichever of the two clears the flag
+finishes the job.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr.c | 37 +++++++++++++++++++++++++++++++++++++
+ msr.h |  7 +++++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/msr.c b/msr.c
+index 8545969..c67f35b 100644
+--- a/msr.c
++++ b/msr.c
+@@ -46,6 +46,8 @@ static void device_run(void *prv)
+ 
+ 	dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
+ 
++	atomic_set(&msr->job_active, 1);
++	schedule_delayed_work(&msr->watchdog, msecs_to_jiffies(MSR_WATCHDOG_MS));
+ 	msr->hw->start(ctx, vb_to_msr(src), vb_to_msr(dst));
+ }
+ 
+@@ -74,6 +76,16 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
+ 	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
+ 	enum vb2_buffer_state state;
+ 
++	/*
++	 * The line is requested IRQF_SHARED and the block is idle between
++	 * jobs: with no job running there is nothing to finish (and no
++	 * context to dereference). The flag also settles a race with the
++	 * watchdog: whoever clears it finishes the job.
++	 */
++	if (!ctx || atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
++		return IRQ_NONE;
++	cancel_delayed_work(&msr->watchdog);
++
+ 	if (msr->hw->handle_irq(msr))
+ 		state = VB2_BUF_STATE_DONE;
+ 	else
+@@ -83,6 +95,28 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
+ 	return IRQ_HANDLED;
+ }
+ 
++/*
++ * A job whose completion interrupt never comes would otherwise hold the
++ * m2m device forever, and STREAMOFF/close would wait for it uninterruptibly.
++ * Fail the job, reset the block and let the next one run.
++ */
++static void msr_watchdog(struct work_struct *work)
++{
++	struct msr_dev *msr = container_of(to_delayed_work(work),
++					   struct msr_dev, watchdog);
++	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
++
++	if (atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
++		return;
++	dev_err(msr->dev, "job timed out (status %#x), resetting\n",
++		readl(msr->base + 0x1c));
++	writel(0, msr->base + 0x18);
++	writel(1, msr->base + 0x4);
++	writel(0, msr->base + 0x4);
++	if (ctx)
++		end_job(ctx, VB2_BUF_STATE_ERROR);
++}
++
+ static const struct v4l2_m2m_ops msr_m2m_ops = {
+ 	.device_run = device_run,
+ };
+@@ -867,6 +901,8 @@ static int msr_probe(struct platform_device *pdev)
+ 	msr->dev = &pdev->dev;
+ 	spin_lock_init(&msr->ctrl_lock);
+ 	mutex_init(&msr->mutex);
++	atomic_set(&msr->job_active, 0);
++	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
+ 
+ 	pm_runtime_enable(msr->dev);
+ 
+@@ -959,6 +995,7 @@ static void msr_remove(struct platform_device *pdev)
+ 
+ 	v4l2_info(&msr->v4l2_dev, "Removing\n");
+ 
++	cancel_delayed_work_sync(&msr->watchdog);
+ 	v4l2_m2m_release(msr->m2m_dev);
+ 	video_unregister_device(msr->vfd);
+ 	v4l2_device_unregister(&msr->v4l2_dev);
+diff --git a/msr.h b/msr.h
+index 07b41bd..ac0a755 100644
+--- a/msr.h
++++ b/msr.h
+@@ -14,6 +14,7 @@
+ #include <linux/bits.h>
+ #include <linux/clk.h>
+ #include <linux/platform_device.h>
++#include <linux/workqueue.h>
+ 
+ #include <media/videobuf2-v4l2.h>
+ #include <media/v4l2-ctrls.h>
+@@ -76,8 +77,14 @@ struct msr_dev {
+ 	/* ctrl parm lock */
+ 	spinlock_t ctrl_lock;
+ 	const struct msr_hw *hw;
++	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
++	atomic_t job_active;
++	struct delayed_work watchdog;
+ };
+ 
++/* The block's own timeout is 500 ms (msr_hw_start); this is the backstop. */
++#define MSR_WATCHDOG_MS	2000
++
+ struct msr_vb_buffer {
+ 	struct vb2_v4l2_buffer vb_buf;
+ 	struct list_head queue;

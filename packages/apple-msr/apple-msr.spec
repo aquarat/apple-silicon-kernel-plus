@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# apple-msr: the Asahi kernel tree's Apple MSR scaler/colour-space converter
+# driver with fixes, plus msr-overlay, as DKMS source. src/ is the in-tree
+# driver of the kernel named below plus patches/. See README.md.
+%global base_kernel 7.3.4-900.asahiwip.plus5.fc44
+
+Name:           apple-msr
+Version:        7.3.4.1
+Release:        1%{?dist}
+Summary:        Apple MSR scaler and colour-space converter driver (DKMS source)
+License:        GPL-2.0-only
+URL:            https://github.com/aquarat/apple-silicon-kernel-plus
+Source0:        %{name}-%{version}.tar.xz
+BuildArch:      noarch
+BuildRequires:  systemd-rpm-macros
+
+%description
+The Apple MSR (memory-to-memory scaler and colour-space converter) V4L2
+driver from the apple-silicon-kernel-plus kernel %{base_kernel}
+(Asahi Linux kernel tree), with two fixes, and msr-overlay, which adds the
+MSR node to a t6000/t6001 device tree that lacks it. This is the source
+package; install dkms-apple-msr.
+
+%package -n dkms-apple-msr
+Summary:        Apple MSR scaler and colour-space converter driver, built by DKMS
+Requires:       dkms
+Requires:       gcc
+Requires:       make
+Recommends:     kernel-16k-devel
+Provides:       apple-msr-kmod = %{version}-%{release}
+
+%description -n dkms-apple-msr
+The Apple MSR V4L2 mem2mem driver (scaling, colour-space and format
+conversion between NV12/NV16/NV24/P010 and 8/10-bit RGB) as it ships in the
+apple-silicon-kernel-plus kernel %{base_kernel}, plus two fixes:
+- the hardware is programmed with the stride user space was given, so
+  widths that are not a multiple of 16 bytes come out right; imported
+  buffers may start at a data offset;
+- a job whose completion interrupt never comes is failed by a watchdog
+  instead of hanging the device, and a stray interrupt no longer oopses.
+
+msr-overlay adds the MSR node and its DART to the running device tree of a
+t6000 or t6001 machine whose boot device tree has none (Asahi trees before
+7.3). apple-msr-overlay.service runs it at boot; it is not enabled by
+default.
+
+DKMS builds both for each installed 7.3.x kernel that has its -devel
+package. The modules go to extra/; apple-msr is preferred to the in-tree
+one (/usr/lib/depmod.d/apple-msr.conf).
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+# Nothing: DKMS builds the modules on the target system, per kernel.
+
+%install
+d=%{buildroot}%{_usrsrc}/apple-msr-%{version}
+mkdir -p $d
+cp -a src/. $d/
+rm -f $d/.gitignore
+sed 's/@VERSION@/%{version}/' dkms.conf > $d/dkms.conf
+install -D -m 0644 depmod-apple-msr.conf %{buildroot}%{_prefix}/lib/depmod.d/apple-msr.conf
+install -D -m 0755 files/msr-overlay-load %{buildroot}%{_libexecdir}/apple-msr/msr-overlay-load
+install -D -m 0644 files/apple-msr-overlay.service %{buildroot}%{_unitdir}/apple-msr-overlay.service
+
+%post -n dkms-apple-msr
+dkms add -m apple-msr -v %{version} --rpm_safe_upgrade >/dev/null 2>&1 || :
+for k in /lib/modules/*; do
+    k=${k##*/}
+    [ -d "%{_usrsrc}/kernels/$k" ] || continue
+    # Output stays visible: a failed build must show in dnf's output.
+    dkms install -m apple-msr -v %{version} -k "$k" || :
+done
+%systemd_post apple-msr-overlay.service
+
+%preun -n dkms-apple-msr
+%systemd_preun apple-msr-overlay.service
+dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 || :
+
+%postun -n dkms-apple-msr
+%systemd_postun apple-msr-overlay.service
+
+%files -n dkms-apple-msr
+%license LICENSE LICENSING.md
+%doc README.md patches
+%{_usrsrc}/apple-msr-%{version}/
+%{_prefix}/lib/depmod.d/apple-msr.conf
+%{_libexecdir}/apple-msr/
+%{_unitdir}/apple-msr-overlay.service
+
+%changelog
+* Wed Dec 02 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.1-1
+- First release: the kernel-7.3.4-900.asahiwip.plus5.fc44 driver (Asahi
+  201be96df565) plus two fixes (stride, job watchdog) and msr-overlay.
