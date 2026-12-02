@@ -40,9 +40,17 @@ python3 summarize.py results/<date>
 Rounds alternate the policy order. Each run resets `vote_stats` first and
 saves, under `results/<date>/<policy>/r<round>/`: `<workload>.out` (the
 workload's own numbers), `.power` (SMC "Total System Power", 10 Hz,
-microwatts), `.stats` (`vote_stats` after the run, and the policy
-parameters), `.icc` (the interconnect summary, if debugfs is mounted).
-The parameters in force before the run are restored at the end.
+microwatts), `.stats` (`vote_stats` after the run, and every parameter
+in force), `.icc` (the interconnect summary, if debugfs is mounted).
+
+Each policy row starts from the same base: every tunable is reset to its
+value at the start of the run, with the policy switches at `mode=auto
+hint=0 em=0 em_model=static auto_e_hold=0`, no `freq_map` and no
+`hint_cgroups`; then only the row's overrides are applied, so one row's
+values never leak into the next. Start the run on default parameters
+(a freshly loaded module) unless you mean to change the base. A row that
+names a parameter the kernel lacks, or a value it refuses, is skipped with
+an error. The starting values are restored at the end.
 
 Workloads (`-w`): `idle` (sleep), `stream1` (one thread on a P core),
 `stream1e` (one thread on an E core), `stream10` (all CPUs), `sha256x10`

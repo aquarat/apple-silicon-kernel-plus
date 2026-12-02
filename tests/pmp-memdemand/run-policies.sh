@@ -12,8 +12,11 @@
 #
 # Workloads: idle stream1 stream1e stream10 sha256x10 bursts migrate matvec
 # matvec1 pipe (default: all). Rounds alternate the policy order (forward,
-# backward, ...) so drift does not favour one policy. The parameters in
-# force before the run are restored at the end.
+# backward, ...) so drift does not favour one policy. Before every policy
+# row all tunables are reset to their values at the start of the run (with
+# the policy switches at mode=auto hint=0 em=0 em_model=static
+# auto_e_hold=0, no freq_map, no hint_cgroups), then the row's overrides are
+# applied; at the end the starting values are restored.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -85,28 +88,71 @@ mkdir -p "$out"
 	for f in "$P"/*; do printf '%s=%s\n' "${f##*/}" "$(cat "$f" 2>/dev/null)"; done
 } > "$out/setup.txt"
 
-# Restore the parameters at the end
-names="mode hint em em_model freq_map hint_kbps period_ms hold_ms busy_pct freq_pct mpkc min_cpus bw_kbps tick_kcyc min_interval_us task_tau_kcyc em_power em_interval_ms e_hold_ms e_delay_us auto_e_hold"
+# Every tunable the module has (whatever its version), as it was before the
+# run: each policy row starts from these, and the end restores them.
+# hint_pid (write-only) and hint_cgroups (a list) are handled apart.
 declare -A saved
-for k in $names; do [ -r "$P/$k" ] && saved[$k]=$(cat "$P/$k"); done
+tunables=()
+for f in "$P"/*; do
+	k=${f##*/}
+	case $k in hint_pid|hint_cgroups) continue ;; esac
+	[ -w "$f" ] || continue
+	v=$(cat "$f" 2>/dev/null) || continue
+	saved[$k]=$v
+	tunables+=("$k")
+done
+saved_cgroups=$(awk '{ print $1 }' "$P/hint_cgroups" 2>/dev/null || true)
+
+setp() { # name value: write, then check that the module took it
+	if [ ! -w "$P/$1" ]; then
+		echo "error: no parameter $1 (kernel without the patch that adds it?)" >&2
+		return 1
+	fi
+	if ! echo "$2" > "$P/$1"; then
+		echo "error: $1=$2 refused" >&2
+		return 1
+	fi
+}
+
+# The policy switches; a row must say what it turns on. The rest of the
+# tunables start from the values saved above.
+switches="mode hint em em_model freq_map auto_e_hold"
+declare -A base=([mode]=auto [hint]=0 [em]=0 [em_model]=static [freq_map]="" [auto_e_hold]=0)
+
+reset_params() {
+	local k
+	# switch the engine's features off first, so that nothing is armed while
+	# the other tunables are rewritten
+	for k in em hint; do [ -w "$P/$k" ] && echo 0 > "$P/$k"; done
+	[ -w "$P/mode" ] && echo auto > "$P/mode"
+	for k in "${tunables[@]}"; do
+		[[ " $switches " == *" $k "* ]] && continue
+		echo "${saved[$k]}" > "$P/$k" || echo "warning: could not reset $k" >&2
+	done
+	for k in $switches; do
+		[ -w "$P/$k" ] || continue
+		echo "${base[$k]}" > "$P/$k" || echo "warning: could not reset $k" >&2
+	done
+	echo clear > "$P/hint_cgroups" 2>/dev/null || true
+}
+
 restore() {
-	for k in "${!saved[@]}"; do echo "${saved[$k]}" > "$P/$k" 2>/dev/null || true; done
-	echo clear > $P/hint_cgroups 2>/dev/null || true
+	local k p
+	reset_params
+	for k in "${tunables[@]}"; do echo "${saved[$k]}" > "$P/$k" 2>/dev/null || true; done
+	for p in $saved_cgroups; do echo "+$p" > "$P/hint_cgroups" 2>/dev/null || true; done
 }
 trap restore EXIT
 
-setp() { # name value
-	if [ -w "$P/$1" ]; then echo "$2" > "$P/$1"; else echo "warning: no parameter $1" >&2; fi
-}
-
-apply_policy() { # params...
-	setp em 0; setp hint 0; setp em_model static; setp freq_map ""
-	if [ -w "$P/auto_e_hold" ]; then setp auto_e_hold 0; fi
-	echo clear > $P/hint_cgroups
-	setp mode auto
+apply_policy() { # overrides... (name=value, or "hinted")
+	local kv
+	reset_params
 	for kv in "$@"; do
 		[ "$kv" = hinted ] && continue
-		setp "${kv%%=*}" "${kv#*=}"
+		case $kv in
+		*=*) setp "${kv%%=*}" "${kv#*=}" || return 1 ;;
+		*) echo "error: bad policy field $kv" >&2; return 1 ;;
+		esac
 	done
 }
 
@@ -151,7 +197,10 @@ for ((r = 1; r <= rounds; r++)); do
 		read -r -a f <<< "$line"
 		name=${f[0]}
 		if [ -n "$only" ] && [[ " $only " != *" $name "* ]]; then continue; fi
-		apply_policy "${f[@]:1}"
+		if ! apply_policy "${f[@]:1}"; then
+			echo "skipping policy $name" >&2
+			continue
+		fi
 		hw=""
 		[[ " ${f[*]:1} " == *" hinted "* ]] && hw="$here/memvote-hint --"
 		sleep "$settle"
@@ -172,7 +221,8 @@ for ((r = 1; r <= rounds; r++)); do
 			{
 				echo "policy $name round $r workload $w start $t0 end $t1"
 				cat "$stats"
-				for k in mode hint em em_model freq_map; do echo "param $k=$(cat $P/$k)"; done
+				for k in "${tunables[@]}"; do echo "param $k=$(cat "$P/$k")"; done
+				echo "param hint_cgroups=$(awk '{ print $1 }' "$P/hint_cgroups" | paste -sd,)"
 			} > "$d/$w.stats"
 			cat /sys/kernel/debug/interconnect/interconnect_summary > "$d/$w.icc" 2>/dev/null || true
 			sleep 5
