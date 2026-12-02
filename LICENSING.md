@@ -6,6 +6,11 @@ the scripts, specs, configuration and documentation written for this
 project. The packages contain other projects' code under their own licences;
 this file lists them.
 
+The lab module in `packages/apple-ane/driver/` derives from Eileen Yoon's
+driver via `joshuaswarren/omarchy-ane` v0.5.14. See its retained MIT
+licence, individual SPDX identifiers and [port notes](docs/apple-ane-lab.md).
+The package includes no Apple firmware or model binaries.
+
 Our scripts carry `SPDX-License-Identifier: GPL-2.0-only` headers.
 
 ## Per package

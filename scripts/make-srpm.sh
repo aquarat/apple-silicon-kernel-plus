@@ -8,7 +8,7 @@
 #   scripts/make-srpm.sh --list
 #
 # Packages: kernel apple-avd apple-ave apple-silicon-thunderbolt mesa-honeykrisp-plus mesa-coopmat
-#           qemu-vmapple reims-vgpu-backend apple-pmp-enable apple-msr
+#           qemu-vmapple reims-vgpu-backend apple-pmp-enable apple-msr apple-ane
 #
 # Environment:
 #   CACHE_DIR      downloads and git checkouts (default: <repo>/.cache)
@@ -27,7 +27,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 PACKAGES=(kernel apple-avd apple-ave apple-silicon-thunderbolt mesa-honeykrisp-plus mesa-coopmat qemu-vmapple
-          reims-vgpu-backend apple-pmp-enable apple-msr)
+          reims-vgpu-backend apple-pmp-enable apple-msr apple-ane)
 CACHE_DIR=${CACHE_DIR:-$HERE/.cache}
 
 die() { echo "make-srpm: $*" >&2; exit 1; }
@@ -449,7 +449,7 @@ build_reims() {
 
 case $pkg in
 kernel) build_kernel ;;
-apple-avd|apple-ave|apple-silicon-thunderbolt|apple-pmp-enable|apple-msr) build_own ;;
+apple-ane|apple-avd|apple-ave|apple-silicon-thunderbolt|apple-pmp-enable|apple-msr) build_own ;;
 mesa-honeykrisp-plus|mesa-coopmat) build_mesa_git ;;
 qemu-vmapple) build_qemu ;;
 reims-vgpu-backend) build_reims ;;
