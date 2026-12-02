@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:00:32 +0000
+Subject: [PATCH 3/3] media: apple: msr: attach all power domains
+
+Every MSR node has two power domains: the block's own (or, with the PMP
+running, its PMP report entry) and the ASE core's. The driver core
+attaches a device's power domain only when there is exactly one; with
+two it attaches none and leaves it to the driver, which did nothing. So
+pm_runtime_resume_and_get() powered nothing: the block was on only
+because its DART shares the first domain, the ASE core stayed off, and
+the first job never completed (no interrupt; the process then hung in
+STREAMOFF). Seen on an M1 Pro with the 7.3.4 device tree.
+
+Attach the list with devm_pm_domain_attach_list(), which links each
+domain to the device's runtime PM state. A tree with a single domain is
+attached by the core already (-EEXIST), which is fine.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr.c | 13 +++++++++++++
+ msr.h |  2 ++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/msr.c b/msr.c
+index c67f35b..5402e0c 100644
+--- a/msr.c
++++ b/msr.c
+@@ -16,6 +16,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
++#include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/reset.h>
+ #include <linux/sched.h>
+@@ -904,6 +905,18 @@ static int msr_probe(struct platform_device *pdev)
+ 	atomic_set(&msr->job_active, 0);
+ 	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
+ 
++	/*
++	 * The MSR has two power domains (the block, or its PMP report entry,
++	 * and the ASE core). The driver core attaches a single domain by
++	 * itself but leaves a device with several unattached, so without this
++	 * runtime PM powered nothing: jobs started on a block whose ASE core
++	 * was off and never completed. Link every domain to the device's
++	 * runtime PM state. A tree with one domain is attached already.
++	 */
++	ret = devm_pm_domain_attach_list(&pdev->dev, NULL, &msr->pd_list);
++	if (ret < 0 && ret != -EEXIST)
++		return dev_err_probe(&pdev->dev, ret, "failed to attach power domains\n");
++
+ 	pm_runtime_enable(msr->dev);
+ 
+ 	msr->base = devm_platform_ioremap_resource_byname(pdev, "base");
+diff --git a/msr.h b/msr.h
+index ac0a755..4b13436 100644
+--- a/msr.h
++++ b/msr.h
+@@ -80,6 +80,8 @@ struct msr_dev {
+ 	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
+ 	atomic_t job_active;
+ 	struct delayed_work watchdog;
++	/* the power domains, when the node has more than one */
++	struct dev_pm_domain_list *pd_list;
+ };
+ 
+ /* The block's own timeout is 500 ms (msr_hw_start); this is the backstop. */

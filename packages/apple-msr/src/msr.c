@@ -16,6 +16,7 @@
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/reset.h>
 #include <linux/sched.h>
@@ -903,6 +904,18 @@ static int msr_probe(struct platform_device *pdev)
 	mutex_init(&msr->mutex);
 	atomic_set(&msr->job_active, 0);
 	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
+
+	/*
+	 * The MSR has two power domains (the block, or its PMP report entry,
+	 * and the ASE core). The driver core attaches a single domain by
+	 * itself but leaves a device with several unattached, so without this
+	 * runtime PM powered nothing: jobs started on a block whose ASE core
+	 * was off and never completed. Link every domain to the device's
+	 * runtime PM state. A tree with one domain is attached already.
+	 */
+	ret = devm_pm_domain_attach_list(&pdev->dev, NULL, &msr->pd_list);
+	if (ret < 0 && ret != -EEXIST)
+		return dev_err_probe(&pdev->dev, ret, "failed to attach power domains\n");
 
 	pm_runtime_enable(msr->dev);
 

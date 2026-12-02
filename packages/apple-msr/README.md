@@ -9,12 +9,15 @@ the MSR node to a running device tree that has none.
 
 Measurements, tests and limitations: [docs/apple-msr.md](../../docs/apple-msr.md).
 
-**Not usable yet.** On an M1 Pro the driver (stock and with these fixes)
-never completes a job: it attaches neither of the MSR's two power domains.
-Attaching them reset the machine in the one test so far. Details and next
-steps in the document. Do not install this on a machine that does other
-work, and do not open the in-tree `apple-msr` device on a 7.3 kernel with a
-7.3 device tree: the first job hangs the opening process until a restart.
+**Not usable yet.** With these fixes (and the corrected interrupt numbers)
+the MSR starts jobs on an M1 Max, but every job ends with the block's own
+timeout and no output; finding what the driver leaves out needs reverse
+engineering. Loading the power-domain fix on an M1 Pro that had booted with
+the stock driver bound once reset the machine (not reproduced on the M1
+Max). Details and next steps in the document. Do not install this on a
+machine that does other work, and do not open the in-tree `apple-msr`
+device on a 7.3 kernel with a 7.3 device tree: the first job hangs the
+opening process until a restart.
 
 ## What it does
 
@@ -42,20 +45,30 @@ work, and do not open the in-tree `apple-msr` device on a 7.3 kernel with a
   2-second watchdog (the block is reset) instead of blocking the device and
   every later STREAMOFF/close; an interrupt with no job running is ignored
   instead of dereferencing a NULL context.
+- 0003: both power domains of the node (the block or its PMP report entry,
+  and the ASE core) are attached and follow runtime PM; the driver core
+  attaches none when a device has more than one, so nothing was powered.
+
+The t600x device trees' MSR interrupt numbers are wrong as well (off by
+100); that fix is a kernel patch (`packages/kernel/patches/0080-*`).
 
 ## msr-overlay
 
 Machines whose boot image carries a device tree from before Asahi's 7.3
 trees have no `msr@40b000000` node, so the driver never binds. `msr-overlay`
-adds the node and its DART (exactly the Asahi 7.3 `t600x-dieX.dtsi` nodes
-for die 0) with a live device-tree changeset, resolving the interrupt
-controller and the `msr0`/`msr0_ase_core` power domains on the running tree
-by compatible and label. It does nothing on a tree that has the node.
+adds the node and its DART (the Asahi 7.3 `t600x-dieX.dtsi` nodes for die
+0, with the interrupt numbers corrected to 1085/1087 and 1086) with live
+device-tree changesets, resolving the interrupt controller and the
+`msr0`/`msr0_ase_core` power domains on the running tree by compatible and
+label. The DART goes in first and gets its phandle before the MSR node
+refers to it (a node attached by a changeset otherwise ends up with phandle
+0). It does nothing on a tree that has the node.
 
 - t6000 (M1 Pro) and t6001 (M1 Max): supported; t6001 tested.
 - t6002 (M1 Ultra): die 0's MSR, only with `t6002=1` (not run on hardware).
 - `pmp=1` uses the PMP report entry `pmp-msr0` as the first power domain,
-  for machines running the PMP.
+  for machines running the PMP; `pmp_enable_report=1` also sets that entry's
+  status to okay when the boot tree has it disabled.
 - The overlay cannot be removed from a running kernel (unbinding the DART
   from a powered-down block can hang the fabric); load it once per boot.
 

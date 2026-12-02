@@ -5,14 +5,17 @@
  * bind without a new boot image.
  *
  * The nodes are the Asahi Linux 7.3 tree's t600x-dieX.dtsi msr0 nodes
- * (msr@40b000000, iommu@40b200000) for die 0:
+ * (msr@40b000000, iommu@40b200000) for die 0, with one correction: that
+ * tree gives the MSR interrupts 1185/1187 and its DART 1186, but the
+ * hardware uses 1085/1087 and 1086 (Apple's device tree for t6001; with
+ * 1185 no completion interrupt ever arrives):
  *
  *   msr@40b000000 {
  *       compatible = "apple,t6000-msr";
  *       reg = <0x4 0xb000000 0x0 0x28000>, <0x4 0xb210000 0x0 0x4000>,
  *             <0x4 0xb204000 0x0 0x4000>;
  *       reg-names = "base", "piodma", "dpe";
- *       interrupts = <AIC_IRQ 0 1185 4>, <AIC_IRQ 0 1187 4>;
+ *       interrupts = <AIC_IRQ 0 1085 4>, <AIC_IRQ 0 1087 4>;
  *       interrupt-names = "base", "piodma";
  *       iommus = <&msr_dart0 0>, <&msr_dart0 1>;
  *       power-domains = <&ps_msr0>, <&ps_msr0_ase_core>;
@@ -20,7 +23,7 @@
  *   msr_dart0: iommu@40b200000 {
  *       compatible = "apple,t6000-dart", "apple,t8110-dart";
  *       reg = <0x4 0xb200000 0x0 0x4000>;
- *       interrupts = <AIC_IRQ 0 1186 4>;
+ *       interrupts = <AIC_IRQ 0 1086 4>;
  *       power-domains = <&ps_msr0>;
  *       #iommu-cells = <1>;
  *   };
@@ -48,7 +51,40 @@ static bool t6002;
 module_param(t6002, bool, 0444);
 MODULE_PARM_DESC(t6002, "allow t6002 (M1 Ultra, die 0's MSR; not tested on hardware)");
 
-static struct of_changeset ocs;
+static bool pmp_enable_report;
+module_param(pmp_enable_report, bool, 0444);
+MODULE_PARM_DESC(pmp_enable_report, "with pmp=1: set the pmp-msr0 report entry's status to okay if it is disabled");
+
+static struct of_changeset ocs, ocs_msr, ocs_rep;
+static bool dart_applied;
+
+/* Turns a disabled PMP report entry on (its device then probes as a power domain). */
+static int enable_report(const char *label)
+{
+	struct device_node *np;
+	const char *l;
+	int ret;
+
+	for_each_node_with_property(np, "#power-domain-cells") {
+		if (of_property_read_string(np, "label", &l) || strcmp(l, label))
+			continue;
+		if (of_device_is_available(np)) {
+			of_node_put(np);
+			return 0;
+		}
+		of_changeset_init(&ocs_rep);
+		ret = of_changeset_update_prop_string(&ocs_rep, np, "status", "okay");
+		ret = ret ?: of_changeset_apply(&ocs_rep);
+		if (ret)
+			of_changeset_destroy(&ocs_rep);
+		else
+			pr_info("msr-overlay: enabled %pOF (%s)\n", np, label);
+		of_node_put(np);
+		return ret;
+	}
+	pr_err("msr-overlay: no node labelled %s\n", label);
+	return -ENODEV;
+}
 
 static struct device_node *find_pd(const char *label)
 {
@@ -173,6 +209,11 @@ static int __init msr_overlay_init(void)
 		ps = NULL;
 		goto out;
 	}
+	if (pmp && pmp_enable_report) {
+		ret = enable_report("pmp-msr0");
+		if (ret)
+			goto out;
+	}
 	pd0 = find_pd(pmp ? "pmp-msr0" : "msr0");
 	if (IS_ERR(pd0)) {
 		ret = PTR_ERR(pd0);
@@ -204,7 +245,7 @@ static int __init msr_overlay_init(void)
 	}
 	dart_irq[0] = 0;	/* AIC_IRQ */
 	dart_irq[1] = 0;	/* die 0 */
-	dart_irq[2] = 1186;
+	dart_irq[2] = 1086;
 	dart_irq[3] = 4;	/* IRQ_TYPE_LEVEL_HIGH */
 	ret = of_changeset_add_prop_string_array(&ocs, dart, "compatible", dart_compat,
 						 ARRAY_SIZE(dart_compat));
@@ -217,41 +258,60 @@ static int __init msr_overlay_init(void)
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "phandle", dart_ph);
 	if (ret)
 		goto out_cs;
+	/*
+	 * Attaching a node sets its phandle from the "phandle" property it
+	 * has at that moment, and a changeset attaches the node before it adds
+	 * the properties: the DART would end up with phandle 0 and the MSR's
+	 * "iommus" would point nowhere. So the DART goes in first, its own
+	 * changeset; then its phandle is set, then the MSR is added.
+	 */
+	ret = of_changeset_apply(&ocs);
+	if (ret)
+		goto out_cs;
 	dart->phandle = dart_ph;
+	dart_applied = true;
 
-	msr = of_changeset_create_node(&ocs, soc, "msr@40b000000");
+	of_changeset_init(&ocs_msr);
+	msr = of_changeset_create_node(&ocs_msr, soc, "msr@40b000000");
 	if (!msr) {
 		ret = -ENOMEM;
 		goto out_cs;
 	}
-	irqs[0] = 0; irqs[1] = 0; irqs[2] = 1185; irqs[3] = 4;
-	irqs[4] = 0; irqs[5] = 0; irqs[6] = 1187; irqs[7] = 4;
+	irqs[0] = 0; irqs[1] = 0; irqs[2] = 1085; irqs[3] = 4;
+	irqs[4] = 0; irqs[5] = 0; irqs[6] = 1087; irqs[7] = 4;
 	iommus[0] = dart_ph; iommus[1] = 0;
 	iommus[2] = dart_ph; iommus[3] = 1;
 	pds[0] = pd0_ph;
 	pds[1] = pd1_ph;
-	ret = of_changeset_add_prop_string(&ocs, msr, "compatible", "apple,t6000-msr");
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, msr, "reg", msr_reg,
+	ret = of_changeset_add_prop_string(&ocs_msr, msr, "compatible", "apple,t6000-msr");
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "reg", msr_reg,
 						     ARRAY_SIZE(msr_reg));
-	ret = ret ?: of_changeset_add_prop_string_array(&ocs, msr, "reg-names", msr_reg_names,
+	ret = ret ?: of_changeset_add_prop_string_array(&ocs_msr, msr, "reg-names",
+							msr_reg_names,
 							ARRAY_SIZE(msr_reg_names));
-	ret = ret ?: of_changeset_add_prop_u32(&ocs, msr, "interrupt-parent", aic_ph);
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, msr, "interrupts", irqs, 8);
-	ret = ret ?: of_changeset_add_prop_string_array(&ocs, msr, "interrupt-names",
+	ret = ret ?: of_changeset_add_prop_u32(&ocs_msr, msr, "interrupt-parent", aic_ph);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "interrupts", irqs, 8);
+	ret = ret ?: of_changeset_add_prop_string_array(&ocs_msr, msr, "interrupt-names",
 							msr_irq_names,
 							ARRAY_SIZE(msr_irq_names));
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, msr, "iommus", iommus, 4);
-	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, msr, "power-domains", pds, 2);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "iommus", iommus, 4);
+	ret = ret ?: of_changeset_add_prop_u32_array(&ocs_msr, msr, "power-domains", pds, 2);
 	if (ret)
-		goto out_cs;
+		goto out_cs_msr;
 
-	ret = of_changeset_apply(&ocs);
+	ret = of_changeset_apply(&ocs_msr);
 	if (ret)
-		goto out_cs;
-	pr_info("msr-overlay: added %pOF and %pOF (power domains %pOF, %pOF)\n",
-		dart, msr, pd0, pd1);
+		goto out_cs_msr;
+	pr_info("msr-overlay: added %pOF (phandle %#x) and %pOF (power domains %pOF, %pOF)\n",
+		dart, dart->phandle, msr, pd0, pd1);
 	goto out;
 
+out_cs_msr:
+	of_changeset_destroy(&ocs_msr);
+	/* The DART stays: removing it again is what must not happen. */
+	if (dart_applied)
+		pr_err("msr-overlay: the MSR node failed (%d); the DART node stays\n", ret);
+	goto out;
 out_cs:
 	of_changeset_destroy(&ocs);
 out:

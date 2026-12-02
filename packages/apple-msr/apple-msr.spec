@@ -17,7 +17,7 @@ BuildRequires:  systemd-rpm-macros
 %description
 The Apple MSR (memory-to-memory scaler and colour-space converter) V4L2
 driver from the apple-silicon-kernel-plus kernel %{base_kernel}
-(Asahi Linux kernel tree), with two fixes, and msr-overlay, which adds the
+(Asahi Linux kernel tree), with three fixes, and msr-overlay, which adds the
 MSR node to a t6000/t6001 device tree that lacks it. This is the source
 package; install dkms-apple-msr.
 
@@ -32,12 +32,14 @@ Provides:       apple-msr-kmod = %{version}-%{release}
 %description -n dkms-apple-msr
 The Apple MSR V4L2 mem2mem driver (scaling, colour-space and format
 conversion between NV12/NV16/NV24/P010 and 8/10-bit RGB) as it ships in the
-apple-silicon-kernel-plus kernel %{base_kernel}, plus two fixes:
+apple-silicon-kernel-plus kernel %{base_kernel}, plus three fixes:
 - the hardware is programmed with the stride user space was given, so
   widths that are not a multiple of 16 bytes come out right; imported
   buffers may start at a data offset;
 - a job whose completion interrupt never comes is failed by a watchdog
-  instead of hanging the device, and a stray interrupt no longer oopses.
+  instead of hanging the device, and a stray interrupt no longer oopses;
+- both power domains of the node are attached (none were).
+Not usable yet: on t6001 jobs start but end with the block's timeout.
 
 msr-overlay adds the MSR node and its DART to the running device tree of a
 t6000 or t6001 machine whose boot device tree has none (Asahi trees before
@@ -92,4 +94,6 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %changelog
 * Wed Dec 02 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.1-1
 - First release: the kernel-7.3.4-900.asahiwip.plus5.fc44 driver (Asahi
-  201be96df565) plus two fixes (stride, job watchdog) and msr-overlay.
+  201be96df565) plus three fixes (stride, job watchdog, power domains)
+  and msr-overlay (interrupt numbers corrected to the hardware's). Not
+  usable yet: jobs time out on t6001 (docs/apple-msr.md).

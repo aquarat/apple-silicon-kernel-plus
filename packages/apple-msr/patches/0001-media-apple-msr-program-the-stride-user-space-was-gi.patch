@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 12:27:47 +0000
-Subject: [PATCH 1/2] media: apple: msr: program the stride user space was
+Subject: [PATCH 1/3] media: apple: msr: program the stride user space was
  given
 
 The format ioctls lay buffers out with v4l2_fill_pixfmt_mp_aligned() and

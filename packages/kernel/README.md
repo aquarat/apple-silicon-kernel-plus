@@ -362,6 +362,18 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   restores the old reference. Boost stays off by default.
   [docs/cpufreq-boost-limits.md](../../docs/cpufreq-boost-limits.md).
 
+### Media engines, patches 0080-0089
+
+- 0080: the t600x device trees give the MSR scaler and its DART interrupts
+  that are off by 100 (1185/1187/1186 for msr0, 1191/1193/1192 for msr1);
+  the hardware uses 1085/1087/1086 and 1091/1093/1092 on both dies (as
+  Apple's device trees for t6001 and t6002 say). With the wrong numbers no
+  MSR job ever completes. Like every device-tree change here it takes
+  effect only where m1n1's stage 2 is rebuilt from this kernel's trees.
+  The MSR driver does not work yet for other reasons
+  ([docs/apple-msr.md](../../docs/apple-msr.md)); `BUILDID` is not bumped
+  for this patch alone.
+
 ## Thunderbolt in this kernel
 
 - `thunderbolt_apple` (the Apple host router driver, `USB4_APPLE_SOC=m`)

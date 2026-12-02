@@ -80,6 +80,8 @@ struct msr_dev {
 	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
 	atomic_t job_active;
 	struct delayed_work watchdog;
+	/* the power domains, when the node has more than one */
+	struct dev_pm_domain_list *pd_list;
 };
 
 /* The block's own timeout is 500 ms (msr_hw_start); this is the backstop. */

@@ -32,7 +32,20 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
    the `msr0`/`msr0_ase_core` power domains on the live tree by compatible
    and label and giving them a phandle if nothing referenced them before.
    No boot-image change; it refuses to run where the node exists.
-2. **Two driver bugs** (patches):
+2. **Driver and device-tree bugs** (package patches 0001-0003, kernel
+   patch 0080):
+   - 0080 (kernel, device tree): the t600x MSR interrupts are off by 100.
+     The hardware (and Apple's device trees for t6001 and t6002, both dies)
+     uses 1085/1087 for msr0 and 1086 for its DART, 1091/1093/1092 for msr1;
+     Asahi's `t600x-dieX.dtsi` says 1185/1187/1186 and 1191/1193/1192. With
+     the wrong number no completion interrupt ever arrives. `msr-overlay`
+     carries the corrected numbers for machines whose boot tree it fills in;
+     machines that boot a 7.3 tree (with the node) need this patch in the
+     tree their boot image carries.
+   - 0003: the node has two power domains (the block, or its PMP report
+     entry, and the ASE core). The driver core attaches a single domain by
+     itself but none when there are several, and the driver did not attach
+     them, so runtime PM powered nothing. It now attaches the list.
    - 0001: `buf_prepare()` recomputed the stride the hardware walks with a
      2-byte alignment while the format ioctls lay buffers out with a
      16-byte one: every width whose lines are not a multiple of 16 bytes was
@@ -45,42 +58,49 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
 
 ## Status: does not work yet
 
-**The driver as shipped never completes a job on an M1 Pro, and the obvious
-fix reset the machine. This package is not usable yet; do not install it
-on a machine that does other work.** What was run (2026-12-02, one M1 Pro,
-t6000, this project's 7.3.4 kernel and the 7.3.4 device tree in the boot
-image, PMP running):
+**With every fix here, the MSR starts a job, but no job finishes: the
+block's own timeout ends each one. This package is not usable yet; do not
+install it on a machine that does other work.**
 
-1. **The node and the stock driver.** With a 7.3.4 tree the node is in the
-   boot device tree and the in-tree `apple-msr` binds at boot
-   (`HW Version: b001f`, `/dev/video1`); `msr-overlay` is not needed
-   there. Its DART initialises (16 streams, 32 -> 42-bit).
-2. **The first job never completed.** `msrtest` (1920x1080 NV12 to
-   1280x720 NV12, MMAP buffers) queued one job: no interrupt arrived (the
-   line's count stayed 0, nothing logged), and closing the device then
-   blocked the process in `v4l2_m2m_cancel_job` (uninterruptible) until
-   the machine was restarted: the hang patch 0002's watchdog is for.
-3. **Cause: no power domain is attached.** The node has two power domains
-   (here the PMP report entry `pmp-msr0` and `msr0_ase_core`). The driver
-   core attaches a device's domain only when there is exactly one, and the
-   driver does not attach them itself, so runtime PM powers nothing. genpd
-   showed `pmp-msr0` and `msr0_ase_core` off with the device "active";
-   `msr0` was on only because the DART uses it.
-4. **Attaching both domains reset the SoC.** A third patch,
-   `devm_pm_domain_attach_list()` in probe (the way the ISP driver attaches
-   its domains), was loaded in place of the stock module: the machine reset
-   within about a second of `insmod` (PMU "1 boot error, 0 panics"; no
-   kernel log survived) and came back on the same kernel. That patch is not
-   in this package.
+Hardware runs, 2026-12-02:
 
-Candidate causes, not yet separated: powering the ASE core (or the
-`pmp-msr0` report entry) in the order genpd chose; the PMP's handling of a
-report entry turned on while it runs; or a register access during probe
-while one domain was still off. Next steps belong on a lab machine with a
-dead-man timer, one variable per boot: attach only `msr0_ase_core` on a
-tree without the PMP (`msr-overlay` without `pmp=1` on an older tree gives
-exactly that); then only the PMP entry; and trace macOS's MSR power-up
-under the m1n1 hypervisor if both fail.
+**M1 Pro (t6000), 7.3.4 kernel and the 7.3.4 device tree from the boot
+image, PMP running, a production machine:**
+
+1. With a 7.3.4 tree the node is in the boot device tree and the in-tree
+   `apple-msr` binds at boot (`HW Version: b001f`, `/dev/video1`); its DART
+   initialises (16 streams, 32 -> 42-bit).
+2. The first job (1920x1080 NV12 to 1280x720 NV12) never completed: no
+   interrupt (wrong number, 0080), no power to the ASE core (0003), and
+   closing the device then blocked the process in `v4l2_m2m_cancel_job`
+   until a restart (0002 is the cure for that).
+3. Loading a driver with 0003 in place of the bound stock module reset the
+   machine within about a second (PMU "1 boot error, 0 panics", no kernel
+   log). That was not reproduced on the M1 Max below in the same power
+   configuration, so its cause is open; the difference on the M1 Pro was a
+   stock driver removed from the same device first, and the 7.3.4 tree's
+   own nodes (wrong interrupts) instead of the overlay's.
+
+**M1 Max (t6001), lab machine, one-shot boots of the 7.3.4 kernel (plus7),
+boot image with a 7.1 tree (no MSR node, so `msr-overlay` adds it),
+dead-man timer armed, one change per boot:**
+
+| boot | configuration | result |
+|---|---|---|
+| 1 | overlay v1, ASE-core domain only, PMP running | probe fine; the DART node had phandle 0 (a changeset attaches a node before its properties), so the MSR was not behind the IOMMU; no job run |
+| 2 | overlay v2 (DART first, then its phandle, then the MSR), interrupts as Asahi's tree (1185) | no interrupt ever; the 2 s watchdog (0002) fails each job; status 0x2 (the block's timeout) |
+| 3 | overlay v3, interrupts 1085/1087 (Apple's tree) | interrupts arrive; every job ends with status 0x2 (timeout) after ~780 ms, `RUNNING` 1, frame count 0; same for a plain copy, NV12 to RGBA, and 640x360; no DART fault; domains `msr0` and `msr0_ase_core` on during the job |
+| 4 | as 3, PMP driver not loaded (`module_blacklist=pmp`) | identical: not the PMP |
+| 5 | PMP running, report entry `pmp-msr0` enabled and both domains attached (0003), the M1 Pro's configuration | no reset; jobs still time out, but after 500 ms instead of ~780 ms (the block runs faster once reported to the PMP) |
+
+So power, interrupts and the IOMMU are now right, and the MSR accepts and
+starts jobs; something in the job programming the driver does not do on
+t600x keeps the pipeline from producing output. The driver never touches
+the `piodma` and `dpe` register ranges its node declares, and it programs
+the ASE (edge enhancement) block with fixed values; both are candidates.
+The next step is reverse engineering, not configuration: trace macOS
+scaling a frame on t600x (VideoToolbox or `avconvert`) under the m1n1
+hypervisor and compare the register writes with the driver's.
 
 ### Test method, for when it runs
 
