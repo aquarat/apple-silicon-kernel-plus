@@ -43,6 +43,11 @@ its IOMMUs and PMGR references must stay on die 1 too.
   of the J314c restore tree. SET5 would be outside the ANE's PMGR
   range and was reported to time out. The public overlays license their
   DTS as GPL-2.0+ OR MIT. The nodes here use that same licensing.
+  [ane-linux-experiments](https://github.com/joshuaswarren/ane-linux-experiments)
+  also records a suspended SET0 reading of 0 and a resumed reading of `0xf`
+  on T6001. Its historical kernel branch `feature/t6001-ane-bind` at
+  `9247b41` could not be retrieved directly; the comparison used the
+  released overlay source at `7a8963096b49409a6a38c7df3358bccd457ab368`.
 * **Linux representation.** The base is Asahi Linux
   `201be96df5654336bdcbe1da2103f193d7a0b940`. Its PMGR syscon already
   covers `0x1c000` bytes; neither its size nor its existing power states
@@ -73,5 +78,24 @@ DVFS or dashboard access, permanent power vote or reset sequence here.
   IRQ handling, DART fault containment, firmware state, PMP interaction
   or suspend/resume. The existing PMP opt-in package checks stock DTB
   hashes; a changed DTB needs separate validation there.
+
+## Build verification
+
+Built the 15 T6000, T6001, T6002, T8103 and T8112 DTBs with arm64
+Kbuild `defconfig`, first with the 7.3.4 plus7 series and then with
+patch 0070. In the compiled trees, all three T6001 boards gain exactly
+10 disabled nodes, the T6002 board gains 20 and the four T8112 boards
+gain three each. Checked engine and DART windows, IRQ numbers and die
+cells, DART stream IDs, power-domain ordering and ancestry, and bus ranges.
+The two T6000 and five T8103 outputs are byte-identical to the baseline.
+The J314c DTB also built with `-DAPPLE_USE_PMP`: the `pmp` alias
+resolved and the ANE remained disabled (SHA-256
+`282fba7fd9398642566229d34f39d18e9b7d92a506782da2b3e7f134fb877675`).
+
+| Representative compiled DTB | SHA-256 with patch 0070, stock PMP configuration |
+|---|---|
+| `t6001-j314c.dtb` | `fbe31436cb4f084344cf5514b22cf226c9127afc0f2163aff97d33895c446344` |
+| `t6002-j375d.dtb` | `be80ee05a85669c19b507443fb464b1644a115a296c97fcc6b0d4a7f8eead2fd` |
+| `t8112-j473.dtb` | `b6878d1880af907f534f3f788f7809fd67d900f85da7a5e7bd464086a586ff48` |
 
 Out of tree; no upstream submission or pull request.

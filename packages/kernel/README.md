@@ -374,6 +374,12 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   `apple-msr` package does not bind there by default
   ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
 
+### Neural Engine resources, patch 0070
+
+Disabled T6001/T6002 devices describe one ANE and three DARTs per die.
+T8112 has only the disabled DARTs. Resource ownership, sources and
+build results: [ANE device tree](../../docs/ane-device-tree.md).
+
 ## Thunderbolt in this kernel
 
 - `thunderbolt_apple` (the Apple host router driver, `USB4_APPLE_SOC=m`)
