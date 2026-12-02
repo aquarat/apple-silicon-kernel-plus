@@ -14,7 +14,7 @@ in the patch.
 | Engine | `apple,t6001-ane` or `apple,t6002-ane`, only on the corresponding SoC; one `engine` window, die-local address `0x285c04000`, length `0x24000`; one `ane` IRQ, AIC level-high line 770 on this die |
 | Engine DMA | Three `iommus` entries in register-address order, stream 0 on each. Linux `apple-dart` owns all three banks and their shared level-high AIC line 771. The engine neither maps those windows nor masks their IRQ. |
 | Engine power | Five genpd references: `ane_sys_cpu`, `ane_set1` through `ane_set4`, all on this die. SET1–4 each depend on BASE; BASE depends on SET0; SET0 depends on `ane_sys_cpu`. |
-| Power-state readback | `apple,set-pmgr` is the die-local PMGR syscon phandle plus offset `0xc000`. Six 32-bit state words at offsets `0, 8, …, 0x28` can be read through the provider; writes belong to genpd. No overlapping `set` MMIO resource. |
+| Power-state readback | The parent of domain 0 (`ane_sys_cpu@2c8`, node name `power-controller@2c8`) is the die-local PMGR syscon. Six 32-bit state words at PMGR offsets `0xc000, 0xc008, …, 0xc028` can be read through its regmap; writes belong to genpd. No overlapping `set` MMIO resource or additional phandle. |
 | DARTs on T6001/T6002 | `apple,t6000-dart`, three `0x4000` windows at die-local addresses `0x285800000`, `0x285810000`, `0x285820000`. First bank uses `ane_sys`, the other two `ane_sys_cpu`. |
 | DARTs on T8112 | `apple,t8112-dart`, `apple,t8110-dart`, three `0x4000` windows at `0x26b800000`, `0x26b810000`, `0x26b820000`; level-high AIC line 521, power domain `ane_sys`. |
 
