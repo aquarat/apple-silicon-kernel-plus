@@ -66,7 +66,9 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)
-and in the document of the patch that needs them.
+and in the document of the patch that needs them. Choices without a patch:
+zram access times and block state, zstd as zswap's default
+([zram-zswap-config.md](zram-zswap-config.md)).
 
 ### Other packages
 

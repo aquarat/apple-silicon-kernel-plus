@@ -75,6 +75,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 | btrfs fs-verity | 0040 | backport of mainline `254e15591ee4`: btrfs verified a whole folio when only part of it had been read, so with 4K blocks in 16K pages every fs-verity file (containerd's image blobs, for one) logged false `FILE CORRUPTED` errors; reads were not affected | [btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
 | config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
+| compressed swap (config) | | zram page access times (`idle <seconds>`) and `block_state`; zswap defaults to zstd (1.36-1.6x denser than lzo on 16K heap pages) | [zram-zswap-config.md](docs/zram-zswap-config.md) |
 
 The AQC113 10GbE fix of earlier releases (0003) is no longer carried: the
 7.3.4 tree fixes it itself. Every patch has a document in
