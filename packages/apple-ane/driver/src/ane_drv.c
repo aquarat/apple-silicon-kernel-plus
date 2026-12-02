@@ -847,6 +847,54 @@ static const struct of_device_id ane_of_match[] = {
 	{}
 };
 
+static int ane_validate_darts(struct device_node *np)
+{
+	for (int i = 0; i < 3; i++) {
+		struct of_phandle_args provider;
+		struct resource reg;
+		int err;
+
+		err = of_parse_phandle_with_args(np, "iommus", "#iommu-cells", i, &provider);
+		if (err)
+			return err;
+		err = of_address_to_resource(provider.np, 0, &reg);
+		if (!err && (!of_device_is_compatible(provider.np, "apple,t6000-dart") ||
+			     !of_device_is_available(provider.np) || provider.args_count != 1 ||
+			     provider.args[0] || reg.start != 0x285800000ULL + i * 0x10000 ||
+			     resource_size(&reg) != SZ_16K))
+			err = -EINVAL;
+		of_node_put(provider.np);
+		if (err)
+			return err;
+	}
+	return 0;
+}
+
+static int ane_validate_domains(struct device_node *np, struct device_node *pmgr)
+{
+	static const u32 offsets[] = { 0x2c8, 0xc010, 0xc018, 0xc020, 0xc028 };
+
+	for (int i = 0; i < ARRAY_SIZE(offsets); i++) {
+		struct of_phandle_args provider;
+		u32 reg[2];
+		int err;
+
+		err = of_parse_phandle_with_args(np, "power-domains", "#power-domain-cells",
+						 i, &provider);
+		if (err)
+			return err;
+		err = of_property_read_u32_array(provider.np, "reg", reg, ARRAY_SIZE(reg));
+		if (!err && (!of_device_is_compatible(provider.np, "apple,pmgr-pwrstate") ||
+			     !of_device_is_available(provider.np) || provider.args_count ||
+			     provider.np->parent != pmgr || reg[0] != offsets[i] || reg[1] != 4))
+			err = -EINVAL;
+		of_node_put(provider.np);
+		if (err)
+			return err;
+	}
+	return 0;
+}
+
 static int ane_platform_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -862,10 +910,13 @@ static int ane_platform_probe(struct platform_device *pdev)
 		return -ENODEV;
 	engine = platform_get_resource_byname(pdev, IORESOURCE_MEM, "engine");
 	if (!engine || engine->start != 0x285c04000ULL ||
-	    resource_size(engine) < 0x24000 ||
+	    resource_size(engine) != 0x24000 ||
 	    of_count_phandle_with_args(np, "power-domains", "#power-domain-cells") != 5 ||
 	    of_count_phandle_with_args(np, "iommus", "#iommu-cells") != 3)
 		return -EINVAL;
+	err = ane_validate_darts(np);
+	if (err)
+		return dev_err_probe(dev, err, "unexpected H13 DART resources\n");
 
 	ane = devm_drm_dev_alloc(dev, &ane_drm_driver, struct ane_device, drm);
 	if (IS_ERR(ane))
@@ -884,6 +935,8 @@ static int ane_platform_probe(struct platform_device *pdev)
 	err = of_address_to_resource(cpu.np->parent, 0, &pmgr);
 	if (!err && (pmgr.start != 0x28e080000ULL || resource_size(&pmgr) < 0xc02c))
 		err = -EINVAL;
+	if (!err)
+		err = ane_validate_domains(np, cpu.np->parent);
 	if (!err) {
 		ane->pmgr = syscon_node_to_regmap(cpu.np->parent);
 		err = PTR_ERR_OR_ZERO(ane->pmgr);
