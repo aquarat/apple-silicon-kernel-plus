@@ -196,4 +196,4 @@ for context; nothing was taken from their code. Not submitted upstream.
 
 ## Pull requests
 
-To be added.
+#36 (both patches and the results above).

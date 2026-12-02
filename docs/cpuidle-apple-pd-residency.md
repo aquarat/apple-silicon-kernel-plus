@@ -231,4 +231,4 @@ not in mainline). Not submitted anywhere. Written with an AI assistant
 
 ## Pull requests
 
-To be added.
+#36 (the patch, the 1 ms default and the A/B results).
