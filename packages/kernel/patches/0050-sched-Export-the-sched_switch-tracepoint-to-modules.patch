@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:05:14 +0000
-Subject: [PATCH 50/57] sched: Export the sched_switch tracepoint to modules
+Subject: [PATCH] sched: Export the sched_switch tracepoint to modules
 
 A driver that asks a shared resource for performance on behalf of the
 task a CPU runs has to know which task that is, and when it changes. On

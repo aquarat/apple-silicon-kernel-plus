@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:05:57 +0000
-Subject: [PATCH 53/57] PM: EM: Export the runtime table helpers
+Subject: [PATCH] PM: EM: Export the runtime table helpers
 
 em_dev_update_perf_domain() is exported so that drivers can change a
 performance domain's energy model at run time

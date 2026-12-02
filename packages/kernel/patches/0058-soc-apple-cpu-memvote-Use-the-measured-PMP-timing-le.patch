@@ -52,14 +52,14 @@ Measurements of the PMP on an M1 Max (t6001, PMP firmware of the
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- drivers/soc/apple/cpu-memvote-em.c     | 26 ++++++-----
- drivers/soc/apple/cpu-memvote-engine.c | 61 +++++++++++++++++++++++---
- drivers/soc/apple/cpu-memvote.c        | 25 ++++++++++-
+ drivers/soc/apple/cpu-memvote-em.c     | 26 +++++++----
+ drivers/soc/apple/cpu-memvote-engine.c | 65 ++++++++++++++++++++++----
+ drivers/soc/apple/cpu-memvote.c        | 25 +++++++++-
  drivers/soc/apple/cpu-memvote.h        |  1 +
- 4 files changed, 96 insertions(+), 17 deletions(-)
+ 4 files changed, 98 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/soc/apple/cpu-memvote-em.c b/drivers/soc/apple/cpu-memvote-em.c
-index deb74836b..3f609bd62 100644
+index 38429fe0b..ca2b560fb 100644
 --- a/drivers/soc/apple/cpu-memvote-em.c
 +++ b/drivers/soc/apple/cpu-memvote-em.c
 @@ -3,8 +3,8 @@
@@ -124,10 +124,10 @@ index deb74836b..3f609bd62 100644
  bool mvx_em_enabled(void)
  {
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index 1621bc6d3..994aacd06 100644
+index 648f10b69..39f856f56 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -31,7 +31,11 @@
+@@ -36,7 +36,11 @@
   * has, queue an irq_work that wakes the engine's SCHED_FIFO kthread, which
   * calls icc_set_bw() (it sleeps). A higher request goes out at once (or
   * min_interval_us after the source's previous change); a lower one when the
@@ -140,7 +140,7 @@ index 1621bc6d3..994aacd06 100644
   * asks for it and the PMP is running: the tracepoint probes, counters and
   * static keys are set up and torn down by a 1 s maintenance work.
   */
-@@ -100,7 +104,22 @@ enum { MVX_SRC_FAST, MVX_SRC_HINT, MVX_NR_SRC };
+@@ -105,7 +109,22 @@ enum { MVX_SRC_FAST, MVX_SRC_HINT, MVX_NR_SRC };
  static const char * const mvx_src_names[MVX_NR_SRC] = { "fast", "hint" };
  
  static unsigned int tick_kcyc = 3000;
@@ -161,18 +161,18 @@ index 1621bc6d3..994aacd06 100644
 + * longer wanted (instead of hold_ms).
 + */
 +static unsigned int e_delay_us = 2000;
- static unsigned int task_tau_kcyc = 6000;
- 
- static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
-@@ -111,6 +130,7 @@ struct mvx_src {
- 	struct icc_path *path;
+ /*
+  * mode=cpufreq: one memory-bound tick raises the request, but only for
+  * probe_hold_ms; it is held for hold_ms only once a CPU of the cluster has
+@@ -134,6 +153,7 @@ struct mvx_src {
  	atomic_t want;			/* kB/s, set from any context */
  	u64 below_since;		/* ns: want fell below applied */
+ 	u64 confirm_ns;			/* ns: last sustained (confirmed) demand */
 +	u64 above_since;		/* ns: want rose above applied */
  	u32 applied;			/* kB/s in place; written under vote_lock */
  	u64 last_write;			/* ns, under vote_lock */
  	u64 changes, ups, ns_high, t_high;	/* statistics, under vote_lock */
-@@ -121,6 +141,7 @@ struct mvx_cluster {
+@@ -144,6 +164,7 @@ struct mvx_cluster {
  	struct cpumask cpus;
  	/* orders the sources' "want" updates with the counts they come from */
  	raw_spinlock_t eval_lock;
@@ -180,7 +180,7 @@ index 1621bc6d3..994aacd06 100644
  	atomic_t nbound;		/* CPUs a fast policy finds memory-bound */
  	atomic_t nhinted;		/* CPUs running a hinted task */
  	unsigned int cur_khz;		/* last frequency set (cpu_frequency) */
-@@ -229,6 +250,9 @@ module_param_cb(tick_kcyc, &mvx_uint_ops, &tick_kcyc, 0644);
+@@ -258,6 +279,9 @@ module_param_cb(tick_kcyc, &mvx_uint_ops, &tick_kcyc, 0644);
  MODULE_PARM_DESC(tick_kcyc,
  		 "cpufreq, task: look at a busy CPU every this many thousand cycles (3000: ~1 ms)");
  module_param(min_interval_us, uint, 0644);
@@ -189,8 +189,8 @@ index 1621bc6d3..994aacd06 100644
 +		 "cpufreq, task: an efficiency cluster asks only after wanting bandwidth this long");
  MODULE_PARM_DESC(min_interval_us,
  		 "cpufreq, task, hints: at least this long between two changes of a cluster's request");
- module_param(task_tau_kcyc, uint, 0644);
-@@ -345,6 +369,8 @@ static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
+ module_param(confirm_ticks, uint, 0644);
+@@ -383,6 +407,8 @@ static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
  
  	if (want < applied && old >= applied)
  		WRITE_ONCE(v->below_since, now);
@@ -199,24 +199,26 @@ index 1621bc6d3..994aacd06 100644
  	if (want > applied && irq_work_queue(&x->kick))
  		this_cpu_inc(x->cpu->kicks);
  }
-@@ -701,12 +727,14 @@ static void mvx_vote_work(struct kthread_work *work)
+@@ -791,13 +817,15 @@ static void mvx_vote_work(struct kthread_work *work)
  {
  	struct mvx *x = container_of(work, struct mvx, vote_work.work);
  	struct memvote_tunables t;
--	u64 now, hold, gap, next = U64_MAX;
-+	u64 now, p_hold, e_hold, e_delay, gap, next = U64_MAX;
+-	u64 now, hold, probe, gap, next = U64_MAX;
++	u64 now, p_hold, e_hold, e_delay, probe_ms, gap, next = U64_MAX;
  	unsigned int i, s;
  	bool ready;
  
  	memvote_get_tunables(&t);
 -	hold = (u64)t.hold_ms * NSEC_PER_MSEC;
+-	probe = min((u64)READ_ONCE(probe_hold_ms) * NSEC_PER_MSEC, hold);
 +	p_hold = (u64)t.hold_ms * NSEC_PER_MSEC;
 +	e_hold = (u64)t.e_hold_ms * NSEC_PER_MSEC;
 +	e_delay = (u64)READ_ONCE(e_delay_us) * NSEC_PER_USEC;
++	probe_ms = (u64)READ_ONCE(probe_hold_ms) * NSEC_PER_MSEC;
  	gap = (u64)READ_ONCE(min_interval_us) * NSEC_PER_USEC;
  	ready = apple_pmp_dvfs_ready(x->report);
  
-@@ -715,12 +743,16 @@ static void mvx_vote_work(struct kthread_work *work)
+@@ -806,6 +834,7 @@ static void mvx_vote_work(struct kthread_work *work)
  	x->worker_runs++;
  	for (i = 0; i < x->n_cl; i++) {
  		struct mvx_cluster *c = &x->cl[i];
@@ -224,7 +226,14 @@ index 1621bc6d3..994aacd06 100644
  
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
- 			u32 want = ready ? atomic_read(&v->want) : 0;
+@@ -817,11 +846,14 @@ static void mvx_vote_work(struct kthread_work *work)
+ 			 */
+ 			bool split = s == MVX_SRC_FAST && t.mode == MEMVOTE_CPUFREQ;
+ 			u64 conf = split ? READ_ONCE(v->confirm_ns) + hold : 0;
+-			u64 short_hold = split ? probe : hold;
++			u64 short_hold = split ? min(probe_ms, hold) : hold;
+ 			/* when to look again while a request is held */
+ 			u64 recheck = conf > now ? conf : now + short_hold;
  			u64 due = now;
  
 +			/* an E cluster's fast request must have lasted e_delay */
@@ -233,7 +242,7 @@ index 1621bc6d3..994aacd06 100644
  			if (want == v->applied) {
  				/* the atomic side does not kick for less: look again */
  				if (v->applied)
-@@ -857,6 +889,22 @@ static void mvx_release_counters(struct mvx *x, bool all)
+@@ -958,6 +990,22 @@ static void mvx_release_counters(struct mvx *x, bool all)
  	}
  }
  
@@ -256,7 +265,7 @@ index 1621bc6d3..994aacd06 100644
  /*
   * The scheduler's reference frequency (arch_scale_freq_ref(), what CPU
   * capacity and the energy model are scaled to), and the current one: the
-@@ -1171,11 +1219,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1280,11 +1328,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		spin_unlock_irqrestore(&x->stat_lock, flags);
  
  		n += sysfs_emit_at(buf, n,
@@ -270,7 +279,7 @@ index 1621bc6d3..994aacd06 100644
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
  			u64 held = v->ns_high + (v->applied ? now - v->t_high : 0);
-@@ -1335,6 +1383,7 @@ struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n
+@@ -1445,6 +1493,7 @@ struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n
  		}
  	}
  
@@ -348,7 +357,7 @@ index 7baf2cb3d..7d94e0eb8 100644
  	for (i = 0; i < mv->n_cl; i++) {
  		mv->cl[i].path = icc_get(dev, memvote_nodes[i], APPLE_PMP_ICC_DRAM);
 diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
-index 31564286d..a0dc76d5b 100644
+index 5964be8ae..783f2f038 100644
 --- a/drivers/soc/apple/cpu-memvote.h
 +++ b/drivers/soc/apple/cpu-memvote.h
 @@ -25,6 +25,7 @@ enum memvote_mode {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:05:45 +0000
-Subject: [PATCH 52/57] perf/core: Export perf_event_read_local()
+Subject: [PATCH] perf/core: Export perf_event_read_local()
 
 perf_event_read_local() reads a CPU-bound or current-task kernel
 counter without an IPI and from any context, NMI included; BPF uses it

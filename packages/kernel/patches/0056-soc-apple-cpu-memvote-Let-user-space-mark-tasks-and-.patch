@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:22:25 +0000
-Subject: [PATCH 56/57] soc: apple: cpu-memvote: Let user space mark tasks and
+Subject: [PATCH] soc: apple: cpu-memvote: Let user space mark tasks and
  cgroups memory-bound
 
 Whatever a policy guesses, the owner of a workload often knows it is
@@ -85,12 +85,12 @@ index cfb837721..a2c97e3f1 100644
 -apple-cpu-memvote-y += cpu-memvote-engine.o
 +apple-cpu-memvote-y += cpu-memvote-engine.o cpu-memvote-hint.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index c014c3ee6..1b66597f7 100644
+index ab6c0080a..76ba6e73f 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -18,7 +18,10 @@
-  *   moment the task is switched in, on whichever cluster; the cluster's
-  *   request follows its frequency as above.
+@@ -23,7 +23,10 @@
+  *   at or above mpkc, from the moment the task is switched in, on whichever
+  *   cluster; the cluster's request follows its frequency as above.
   *
 - * Each source of requests (fast: the cpufreq or task policy) has its own
 + * - hint=1 (cpu-memvote-hint.c, in any mode): a CPU running a task that user
@@ -100,7 +100,7 @@ index c014c3ee6..1b66597f7 100644
   * interconnect path per cluster, beside the sampled policy's; the
   * provider keeps the largest request per cluster and writes
   * the PMP slot only when the request word changes. The atomic paths only
-@@ -73,6 +76,7 @@
+@@ -78,6 +81,7 @@
  enum {
  	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
  	MVX_TASK	= BIT(1),	/* mode=task */
@@ -108,7 +108,7 @@ index c014c3ee6..1b66597f7 100644
  };
  
  #define MVX_FAST	(MVX_CPUFREQ | MVX_TASK)
-@@ -81,7 +85,7 @@ enum {
+@@ -86,7 +90,7 @@ enum {
  enum {
  	MVX_P_FREQ	= BIT(0),	/* cpu_frequency: MVX_FAST */
  	MVX_P_IDLE	= BIT(1),	/* cpu_idle: MVX_CPUFREQ */
@@ -117,7 +117,7 @@ index c014c3ee6..1b66597f7 100644
  };
  
  #define MVX_P_LAST	MVX_P_SWITCH
-@@ -90,8 +94,8 @@ enum {
+@@ -95,8 +99,8 @@ enum {
  #define MVX_AVG_SHIFT	4
  
  /* Sources of requests, each with its own interconnect path per cluster */
@@ -128,7 +128,7 @@ index c014c3ee6..1b66597f7 100644
  
  static unsigned int tick_kcyc = 3000;
  static unsigned int min_interval_us = 1000;
-@@ -99,6 +103,7 @@ static unsigned int task_tau_kcyc = 6000;
+@@ -121,6 +125,7 @@ static unsigned int task_min_kcyc = 1000;
  
  static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
  static DEFINE_STATIC_KEY_FALSE(mvx_task_key);
@@ -136,7 +136,7 @@ index c014c3ee6..1b66597f7 100644
  
  struct mvx_src {
  	struct icc_path *path;
-@@ -115,6 +120,7 @@ struct mvx_cluster {
+@@ -138,6 +143,7 @@ struct mvx_cluster {
  	/* orders the sources' "want" updates with the counts they come from */
  	raw_spinlock_t eval_lock;
  	atomic_t nbound;		/* CPUs a fast policy finds memory-bound */
@@ -144,15 +144,15 @@ index c014c3ee6..1b66597f7 100644
  	unsigned int cur_khz;		/* last frequency set (cpu_frequency) */
  	unsigned int ref_khz;		/* the scheduler's reference frequency */
  	struct mvx_src src[MVX_NR_SRC];
-@@ -132,6 +138,7 @@ struct mvx_cpu {
+@@ -155,6 +161,7 @@ struct mvx_cpu {
  	bool offline;			/* going or gone offline: counts as nothing */
  	bool stale;			/* last_* are not a baseline (yet) */
  	bool bound;			/* counted in nbound */
 +	bool hinted;			/* counted in nhinted */
+ 	u16 streak;			/* cpufreq: memory-bound ticks in a row */
+ 	bool cold;			/* task: the interval began at a switch-in */
  	int cluster;
- 	u64 last_cyc, last_miss, last_ns;
- 	u64 ticks, switches, kicks;	/* statistics */
-@@ -195,7 +202,7 @@ void mvx_changed(struct mvx *x)
+@@ -224,7 +231,7 @@ void mvx_changed(struct mvx *x)
  		mod_delayed_work(system_freezable_wq, &x->maint, 0);
  }
  
@@ -161,7 +161,7 @@ index c014c3ee6..1b66597f7 100644
  {
  	mutex_lock(&mvx_active_lock);
  	mvx_changed(mvx_active);
-@@ -378,6 +385,27 @@ static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
+@@ -416,6 +423,27 @@ static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
  	mvx_eval_fast(x, c);
  }
  
@@ -189,16 +189,16 @@ index c014c3ee6..1b66597f7 100644
  /* Counter values on this CPU; interrupts off */
  static int mvx_read(struct mvx_cpu *pc, u64 *cyc, u64 *miss)
  {
-@@ -496,6 +524,8 @@ static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
- 		memvote_get_tunables(&t);
- 		mvx_cpu_set_bound(x, pc, mvx_task_bound(next, &t));
+@@ -584,6 +612,8 @@ static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
+ 		/* a known memory-bound task asks at once, wherever it runs now */
+ 		mvx_cpu_set_bound(x, pc, mvx_task_bound(x, next));
  	}
 +	if (static_branch_unlikely(&mvx_hint_key))
 +		mvx_cpu_set_hinted(x, pc, mvx_hint_task(next));
  }
  
  static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
-@@ -831,7 +861,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
+@@ -932,7 +962,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
  		p |= MVX_P_FREQ;
  	if (armed & MVX_CPUFREQ)
  		p |= MVX_P_IDLE;
@@ -207,7 +207,7 @@ index c014c3ee6..1b66597f7 100644
  		p |= MVX_P_SWITCH;
  	return p;
  }
-@@ -845,6 +875,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -946,6 +976,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  		static_branch_disable(&mvx_cpufreq_key);
  	if (off & MVX_TASK)
  		static_branch_disable(&mvx_task_key);
@@ -218,7 +218,7 @@ index c014c3ee6..1b66597f7 100644
  	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
  		if (!(need & i))
  			mvx_probe_off(x, i);
-@@ -867,6 +901,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -972,6 +1006,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
  		}
  	}
@@ -236,7 +236,7 @@ index c014c3ee6..1b66597f7 100644
  	cpus_read_unlock();
  	WRITE_ONCE(x->armed, keep);
  	mvx_kick_worker(x);
-@@ -900,6 +945,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -1006,6 +1051,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		else
  			static_branch_enable(&mvx_task_key);
  	}
@@ -251,7 +251,7 @@ index c014c3ee6..1b66597f7 100644
  	/* no fast policy came up after all: take its common part down again */
  	if (fast && !(on & MVX_FAST)) {
  		mvx_probe_off(x, MVX_P_FREQ);
-@@ -920,6 +973,8 @@ static unsigned int mvx_settings(void)
+@@ -1026,6 +1079,8 @@ static unsigned int mvx_settings(void)
  		w |= MVX_CPUFREQ;
  	if (t.mode == MEMVOTE_TASK)
  		w |= MVX_TASK;
@@ -260,17 +260,17 @@ index c014c3ee6..1b66597f7 100644
  	return w;
  }
  
-@@ -945,6 +1000,9 @@ static void mvx_reconfigure(struct mvx *x)
- 		mvx_create_counters(x);
- 		mvx_refresh_freq(x, false);
- 	}
+@@ -1054,6 +1109,9 @@ static void mvx_reconfigure(struct mvx *x)
+ 	/* mpkc, task_tau_kcyc, task_min_kcyc may have changed */
+ 	if (x->armed & MVX_TASK)
+ 		mvx_refresh_task(x);
 +	/* hinted cgroups that appeared, or were removed and created again */
 +	if (x->armed & MVX_HINT)
 +		mvx_hint_refresh(true);
  }
  
  static void mvx_maint(struct work_struct *work)
-@@ -997,6 +1055,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
+@@ -1106,6 +1164,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
  	pc->offline = true;
  	WRITE_ONCE(pc->ev_dead, true);
  	mvx_cpu_set_bound(x, pc, false);
@@ -278,7 +278,7 @@ index c014c3ee6..1b66597f7 100644
  	local_irq_restore(flags);
  	return 0;
  }
-@@ -1034,9 +1093,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1143,9 +1202,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		spin_unlock_irqrestore(&x->stat_lock, flags);
  
  		n += sysfs_emit_at(buf, n,
@@ -291,7 +291,7 @@ index c014c3ee6..1b66597f7 100644
  				   div_u64(agg_ns, NSEC_PER_MSEC), auto_kbps);
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
-@@ -1280,6 +1340,7 @@ void mvx_module_exit(void)
+@@ -1389,6 +1449,7 @@ void mvx_module_exit(void)
  
  	if (mvx_hp_state > 0)
  		cpuhp_remove_multi_state(mvx_hp_state);

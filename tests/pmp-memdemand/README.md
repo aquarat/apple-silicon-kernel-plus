@@ -55,11 +55,23 @@ an error. The starting values are restored at the end.
 Workloads (`-w`): `idle` (sleep), `stream1` (one thread on a P core),
 `stream1e` (one thread on an E core), `stream10` (all CPUs), `sha256x10`
 (compute-bound, all CPUs: a request here only costs power), `bursts` (5 ms
-of copying every 55 ms on a P core: reaction time), `migrate` (one copying
+of copying every 55 ms on a P core: reaction time), `bursts-free` (the
+same, unpinned: each wake-up is a placement decision; `e_share` is the
+share of bursts on the E cluster, for `em=1`), `migrate` (one copying
 thread moving between one CPU per cluster every 50 ms: does the request
-follow?), `matvec` (f16 GEMV on all CPUs), `matvec1` (one thread),
+follow?), `matvec` (f16 GEMV on all CPUs, 117 MB of weights per step,
+memory-bound like llama.cpp token generation), `matvec1` (one thread),
 `pipe` (context-switch cost on one CPU: the price of the task policy's
 probe).
+
+Tool notes: `stream` times each repetition from the earliest thread start
+to the latest thread end (the first version timed thread 0 only and could
+report impossible multi-thread "best" values) and is built with `-O3`
+without `-mcpu=native`, which matches the OpenMP reference STREAM on M1
+(the first version, `-O2 -mcpu=native`, reached only ~48 GB/s copy on one
+P core). `matvec` uses NEON FMLAL (f16 products into f32) and streams at
+memory speed (the first version, scalar conversions, was compute-bound at
+~10 GB/s). Every run also saves the CPU energy model (`<workload>.em`).
 
 ## Cycling policies by hand
 
@@ -133,4 +145,6 @@ behaviour (0058; docs/pmp-memdemand.md, "Measured PMP behaviour"):
 ~0.8 ms to full bandwidth), `e_hold_ms` 10 and `e_delay_us` 2000 (E
 cluster), `em_power` 800/1610/2280 mW (compute-bound cost of 7/7, 11/7,
 11/9). Still chosen rather than measured: `hold_ms` (100), `tick_kcyc`
-(3000 thousand cycles, ~1 ms), `task_tau_kcyc` (6000), `freq_map`.
+(3000 thousand cycles, ~1 ms), `task_tau_kcyc` (6000), `freq_map`, and
+from the first hardware test's findings `confirm_ticks` (3) and
+`probe_hold_ms` (5) for cpufreq, `task_min_kcyc` (1000) for task.

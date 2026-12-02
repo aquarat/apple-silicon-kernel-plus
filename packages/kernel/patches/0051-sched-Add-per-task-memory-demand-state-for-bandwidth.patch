@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:05:35 +0000
-Subject: [PATCH 51/57] sched: Add per-task memory demand state for
- bandwidth-voting drivers
+Subject: [PATCH] sched: Add per-task memory demand state for bandwidth-voting
+ drivers
 
 On Apple M1 Pro/Max with the power management coprocessor (PMP)
 running, the fabric and DRAM controller stay slow unless a CPU

@@ -31,10 +31,13 @@ def workload_metrics(name, text):
             r = re.search(k + " " + NUM, text)
             if r:
                 m[k] = float(r.group(1))
-    elif name == "bursts":
+    elif name.startswith("bursts"):
         r = re.search(r"burst_mean " + NUM + r" first_[0-9.]+ms_mean " + NUM, text)
         if r:
             m["burst_GBs"], m["first_ms_GBs"] = float(r.group(1)), float(r.group(2))
+        r = re.search(r"e_share " + NUM, text)
+        if r:
+            m["e_share"] = float(r.group(1))
     elif name == "migrate":
         firsts = [float(x) for x in re.findall(r"first " + NUM, text)]
         stays = [float(x) for x in re.findall(r"stay " + NUM, text)]

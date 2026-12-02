@@ -295,13 +295,15 @@ Compile-tested only; the hardware test kit is
   exported;
 - 0054: an event-driven engine and `mode=cpufreq`: memory-bound per ~1 ms
   of a CPU's busy time (a cycle-counter overflow), the cluster's request
-  set by its frequency (`cpu_frequency` tracepoint, optional `freq_map`),
-  written by a SCHED_FIFO kthread, never from the context switch or an
-  interrupt; per-cluster `vote_stats`
+  set by its frequency (`cpu_frequency` tracepoint, optional `freq_map`);
+  one memory-bound tick raises it for 5 ms, three in a row hold it for
+  `hold_ms`; written by a SCHED_FIFO kthread, never from the context
+  switch or an interrupt; per-cluster `vote_stats`
   ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md));
 - 0055: `mode=task`: a decaying per-task memory intensity, charged at
-  context switches and ticks, so the request follows a memory-bound task
-  to whichever cluster runs it, from the moment it is switched in;
+  context switches and ticks (only stints of 1M cycles or more count as
+  demand), so the request follows a memory-bound task to whichever
+  cluster runs it, from the moment it is switched in;
 - 0056: `hint=1`: processes (`hint_pid`, inherited by children) and cgroup
   paths (`hint_cgroups`, e.g. a systemd slice) marked memory-bound make
   their cluster ask while they run, in any mode

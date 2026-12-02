@@ -105,6 +105,20 @@ Hint requests are not modelled: they follow tasks, not frequencies.
 - EAS is active only when the system is not overutilized; under full load
   the EM has no effect on placement.
 
+## When it can show
+
+EAS chooses a CPU when a task wakes up, and only while the system is not
+overutilized. In the first hardware test `em=1` updated the energy model
+(`em_updates` counted it) but changed nothing visible, and could not have:
+the single-thread workloads were pinned, and STREAM, sha256 and mat-vec ran
+on every CPU. The test kit now has `bursts-free`, an unpinned task that
+wakes every 55 ms for 5 ms of copying, with the share of its bursts that
+ran on the E cluster (`e_share`), and saves the energy model as EAS saw it
+(`<workload>.em`: `power` and `cost` per state) with every run, so a run
+can show both that the table changed and whether placement followed.
+`vote_stats_reset` also clears `em_updates` (it did not in the first
+version).
+
 ## Testing
 
 Compile-tested. Hardware: `/sys/kernel/debug/energy_model/cpu*/ps:*/power`

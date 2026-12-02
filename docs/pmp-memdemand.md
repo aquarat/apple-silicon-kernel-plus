@@ -7,7 +7,7 @@
 | builds on | 0030-0034 ([pmp-fabric-dram-requests.md](pmp-fabric-dram-requests.md)), 0045-0049 ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)) |
 | default | unchanged: `mode=auto`, `hint=0`, `em=0`; the engine is not armed |
 | tests | [tests/pmp-memdemand/](../tests/pmp-memdemand/README.md) |
-| status | compile-tested (W=1, checkpatch); **not yet run on hardware** |
+| status | first hardware test done on an M1 Max ([Testing](#testing)); its findings fixed in 0054/0055/0057, not yet re-measured |
 
 ## What it does
 
@@ -119,7 +119,19 @@ the biggest one (the E cluster; two on t6002):
   reference frequency (`arch_scale_freq_ref()`, which 0043 makes the table
   maximum including boost): `freq_pct` (60) and `bw_kbps` (200 GB/s) as in
   the sampled policy, or a table, `freq_map=pct:kbps,...`, so a slower
-  cluster asks for a lower fabric/DRAM step (memlat style).
+  cluster asks for a lower fabric/DRAM step (memlat style). The frequency
+  only grades the request: without a memory-bound CPU there is none.
+- **Probe and confirm.** One memory-bound tick raises the request at once,
+  but keeps it only `probe_hold_ms` (5) after the demand ends; once a CPU of
+  the cluster has been memory-bound for `confirm_ticks` (3) ticks in a row,
+  the request is kept `hold_ms` (100) after the last such tick. Why: in the
+  first hardware test (below) single ~1 ms windows over the threshold under
+  compute-bound load (sha256 on 10 threads), about 1.3 a second per
+  cluster, each held for 100 ms, kept the P clusters' requests up 40-60 %
+  of the time (+2.85 W). A shorter hold alone (30 ms) cut that to ~+1 W but
+  let a request lapse while a memory-bound thread was on another cluster
+  (migrate: 47 against 64 GB/s in the first 2 ms back). Probe-then-confirm
+  keeps the quick rise and holds long only for sustained demand.
 - No change to `apple-soc-cpufreq.c`: the exported `cpu_frequency`
   tracepoint is called from `cpufreq_driver_fast_switch()` and from the slow
   path, so the frequency decision is seen without a driver hook (and without
@@ -127,12 +139,24 @@ the biggest one (the E cluster; two on t6002):
 
 ### mode=task (policy 2)
 
-- The same counters are read at every context switch (`sched_switch`,
-  exported by 0050) and at each tick; what was counted is charged to the
-  task that ran, as a decaying average of its misses per 1000 cycles in
-  `task_struct::mem_demand` (0051): it moves by dc / (dc + tau), tau =
-  `task_tau_kcyc` (6000) thousand cycles of the task's own CPU time, and does
-  not decay while the task sleeps. Children start with their parent's value.
+- The same counters are read when a task is switched out (`sched_switch`,
+  exported by 0050; not when the CPU comes out of idle) and at each tick;
+  what was counted is charged to the task that ran, as a decaying average
+  of its misses per 1000 cycles in `task_struct::mem_demand` (0051).
+- **Only sustained stints count as demand.** A stint (switch-in or tick to
+  switch-out or tick) of at least `task_min_kcyc` (1000) thousand cycles is a
+  sample of what it measured, less the misses of refilling a cold L1D
+  (4096) if it began at a switch-in; a shorter stint is a sample of zero.
+  The average moves towards each sample by dc / 2^shift, 2^shift the power
+  of two at or below `task_tau_kcyc` (6000) thousand cycles, at least one
+  unit down per stint, so tasks that only wake briefly decay to zero; it
+  does not decay while the task sleeps. A new task (no CPU time yet) starts
+  at zero instead of its parent's value. Why: in the first hardware test,
+  every miss counted as demand, and a short stint is mostly a cold cache
+  being refilled: short-lived wake-ups (and, through fork, the processes
+  they started, such as the test kit's own 10 Hz power sampler) looked
+  memory-bound, and the P clusters held requests 82-93 % of the time at
+  idle (+0.5-0.7 W) and 99.5 % under compute-bound load (+3 W).
 - A CPU is memory-bound while it runs a task whose average is at or above
   `mpkc`, from the moment that task is switched in. The request follows the
   task to whichever cluster it runs on, and is asked for as soon as a known
@@ -223,7 +247,10 @@ All under `/sys/module/apple_cpu_memvote/parameters/`, writable at run time:
 | `e_hold_ms` | 10 (0058) | cpufreq, task, hints; auto with `auto_e_hold=1` | `hold_ms` of efficiency clusters |
 | `e_delay_us` | 2000 (0058) | cpufreq, task | an efficiency cluster asks only after wanting bandwidth this long |
 | `auto_e_hold` | 0 (0058) | auto | 1: `mode=auto` uses `e_hold_ms` for efficiency clusters |
-| `task_tau_kcyc` | 6000 | task | averaging length of a task's intensity |
+| `task_tau_kcyc` | 6000 | task | averaging length of a task's intensity (rounded down to a power of two cycles) |
+| `task_min_kcyc` | 1000 | task | shorter stints count as no demand |
+| `confirm_ticks` | 3 | cpufreq | memory-bound ticks in a row before a request is held `hold_ms` |
+| `probe_hold_ms` | 5 | cpufreq | hold of a request not (yet) confirmed |
 | `freq_map` | empty | cpufreq, task | `pct:kbps,...`; empty: `freq_pct`/`bw_kbps` |
 | `hint`, `hint_kbps`, `hint_cgroups`, `hint_pid` | 0, 200000000 | hints | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
 | `em`, `em_model`, `em_power`, `em_interval_ms` | 0, static | energy model | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
@@ -267,7 +294,9 @@ idle 0.47 W.
   the way out; `icc_set_bw()` sleeps. A SCHED_FIFO kthread is not delayed
   by the memory-bound CFS task it votes for.
 - **Per-task state in task_struct** (0051) rather than a table in the
-  driver: no lookup per switch, no exit hook, inheritance at fork.
+  driver: no lookup per switch, no exit hook. Fork copies it: the hint is
+  inherited on purpose; the average is reset by the driver when the new
+  task first runs.
 
 ## Overhead (expected; to be measured)
 
@@ -280,29 +309,59 @@ idle 0.47 W.
   `cpu_frequency`; kthread wake-ups only on rises and every `hold_ms` while
   a request is held.
 - `mode=task`: the above (without `cpu_idle`) plus, per context switch, two
-  local counter reads, a 64-bit division and a few stores. To be measured
-  with `perf bench sched pipe` (test kit `pipe`).
+  local counter reads (none when the CPU comes out of idle), a shift and a
+  few stores; a division only after a long stint. The first version (two
+  divisions and a call per switch) added 4 % to a one-CPU pipe ping-pong
+  (1.59 against 1.53 us per round trip); the current one is to be
+  measured the same way (test kit `pipe`).
 - `hint=1`: per context switch a byte test, and an ancestor test per
   registered cgroup while cgroups are registered.
 
 ## Testing
 
-Compile-tested only, on the 7.3.4 `plus7` tree with 0045-0049: each patch
-builds with W=1 without warnings, the module links against the exports of
-0050-0053 (modpost), `checkpatch --strict` reports only "does MAINTAINERS
-need updating" for the new files (as for 0034). An independent code review
+Build: on the 7.3.4 `plus7` tree with 0045-0049 each patch builds with W=1
+without warnings, the module links against the exports of 0050-0053
+(modpost), `checkpatch --strict` reports only "does MAINTAINERS need
+updating" for the new files (as for 0034). An independent code review
 of the series found a stack overflow in the `hint_cgroups` parser, a lost
 wake-up of the kthread, racing updates of a cluster's request, hotplug
 miscounts and sticky cpufreq inefficiency marks from the energy model; all
-are fixed in these patches. The workloads of the test
-kit were compiled and run briefly on an M1 Max without the PMP (no votes).
-The hardware test plan is [tests/pmp-memdemand/README.md](../tests/pmp-memdemand/README.md).
+are fixed in these patches.
+
+**First hardware test** (M1 Max 16", PMP running, 0050-0057 as first
+written, without 0058; the test kit, 13 policies x 10 workloads x 2 rounds,
+20 s each; SMC power, 10 Hz):
+
+| policy | idle W | sha256 x10 W | STREAM 10 threads (mean copy/triad) | 5 ms bursts GB/s | migrate first / stay (P0) | pipe us |
+|---|---|---|---|---|---|---|
+| off | 4.88 | 33.90 | 54 / 68 | 20.3 | 26 / 25 | 1.53 |
+| auto (default) | 4.70 | 34.13 | 171 / 173 | 20.2 | 60 / 57 | 1.53 |
+| force | 5.80 | 36.69 | 172 / 178 | 25.2 | 65 / 64 | 1.52 |
+| cpufreq | 4.97 | **36.75** | 171 / 176 | 22.2 | 63 / 64 | 1.53 |
+| task | **5.40** | **36.90** | 172 / 175 | 26.7 | 67 / 67 | **1.59** |
+| hint-only | 4.97 | 34.69 (not hinted) | 172 / 176 (hinted) | 25.3 | 66 / 65 | 1.54 |
+
+- `auto` passed every check (full bandwidth, no idle or compute cost, no
+  context-switch cost, engine unarmed); its gap is short bursts (off's
+  bandwidth).
+- `cpufreq` held P-cluster requests 40-60 % of the time under compute-bound
+  sha256 (+2.85 W): fixed by probe-then-confirm (above).
+- `task` held requests at idle and under compute load and cost 4 % per
+  context switch: fixed by counting only sustained stints, starting new
+  tasks at zero and a cheaper switch path (above).
+- Hints worked as designed. `em=1` updated the energy model (counted) but
+  changed nothing visible: those workloads were pinned or used every CPU,
+  where EAS makes no choice ([pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md)).
+- The fixed versions are not yet measured. The hardware test plan is
+  [tests/pmp-memdemand/README.md](../tests/pmp-memdemand/README.md).
 
 ## Limitations and open items
 
-- Not run on hardware. Things to watch: requests that stay up on idle or
-  compute-bound load, flapping (`slot_writes`), the cost per context switch
-  in `mode=task`, the kthread's wake-up rate.
+- The fixes after the first hardware test are not yet measured. Things to
+  watch: requests that stay up on idle or compute-bound load, flapping
+  (`slot_writes`), the cost per context switch in `mode=task`, the
+  kthread's wake-up rate, and whether `confirm_ticks`/`probe_hold_ms` and
+  `task_min_kcyc` cost memory-bound work its bandwidth.
 - The PMP's timing, levels and power were measured on one M1 Max (t6001,
   one PMP firmware); M1 Pro and M1 Ultra may differ. `hold_ms`,
   `tick_kcyc`, `task_tau_kcyc` and `freq_map` remain choices within the

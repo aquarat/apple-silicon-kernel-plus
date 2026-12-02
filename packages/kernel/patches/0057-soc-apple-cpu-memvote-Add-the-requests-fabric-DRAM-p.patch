@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:25:19 +0000
-Subject: [PATCH 57/57] soc: apple: cpu-memvote: Add the requests' fabric/DRAM
- power to the energy model
+Subject: [PATCH] soc: apple: cpu-memvote: Add the requests' fabric/DRAM power
+ to the energy model
 
 Energy-aware scheduling weighs CPU power only, but on an M1 Pro/Max with
 the PMP running a cluster's bandwidth request costs fabric and DRAM
@@ -52,18 +52,19 @@ This read-modify-write is not serialised with the EM core's own
 updates (its mutex is private), so a concurrent capacity update can be
 lost until the next one. em=0, removal and shutdown write the base
 powers back (retried once; a failure is logged). Only energy models in
-microwatts are touched. vote_stats counts the updates.
+microwatts are touched. vote_stats counts the updates (vote_stats_reset
+clears the count with the rest).
 
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |   4 +-
  drivers/soc/apple/Makefile             |   1 +
- drivers/soc/apple/cpu-memvote-em.c     | 419 +++++++++++++++++++++++++
- drivers/soc/apple/cpu-memvote-engine.c |  85 ++++-
+ drivers/soc/apple/cpu-memvote-em.c     | 427 +++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote-engine.c |  86 ++++-
  drivers/soc/apple/cpu-memvote.c        |   5 +-
- drivers/soc/apple/cpu-memvote.h        |  26 ++
- 6 files changed, 534 insertions(+), 6 deletions(-)
+ drivers/soc/apple/cpu-memvote.h        |  28 ++
+ 6 files changed, 545 insertions(+), 6 deletions(-)
  create mode 100644 drivers/soc/apple/cpu-memvote-em.c
 
 diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
@@ -92,10 +93,10 @@ index a2c97e3f1..347dff004 100644
 +apple-cpu-memvote-$(CONFIG_ENERGY_MODEL) += cpu-memvote-em.o
 diff --git a/drivers/soc/apple/cpu-memvote-em.c b/drivers/soc/apple/cpu-memvote-em.c
 new file mode 100644
-index 000000000..deb74836b
+index 000000000..38429fe0b
 --- /dev/null
 +++ b/drivers/soc/apple/cpu-memvote-em.c
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,427 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR MIT
 +/*
 + * Apple SoC CPU cluster memory-bandwidth votes: the energy model
@@ -515,11 +516,19 @@ index 000000000..deb74836b
 +	mutex_unlock(&mvx_em_lock);
 +	return n;
 +}
++
++/* vote_stats_reset */
++void mvx_em_reset_count(void)
++{
++	mutex_lock(&mvx_em_lock);
++	mvx_em_updates = 0;
++	mutex_unlock(&mvx_em_lock);
++}
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index 1b66597f7..1621bc6d3 100644
+index 76ba6e73f..648f10b69 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -20,6 +20,8 @@
+@@ -25,6 +25,8 @@
   *
   * - hint=1 (cpu-memvote-hint.c, in any mode): a CPU running a task that user
   *   space marked memory-bound makes its cluster ask for hint_kbps.
@@ -528,7 +537,7 @@ index 1b66597f7..1621bc6d3 100644
   *
   * Each source of requests (fast: the cpufreq or task policy; hint) has its own
   * interconnect path per cluster, beside the sampled policy's; the
-@@ -65,7 +67,6 @@
+@@ -70,7 +72,6 @@
  
  #include "cpu-memvote.h"
  
@@ -536,7 +545,7 @@ index 1b66597f7..1621bc6d3 100644
  #define MVX_MAP_MAX		8
  
  /* Asahi's apple_m1_cpu_pmu event numbers */
-@@ -77,6 +78,7 @@ enum {
+@@ -82,6 +83,7 @@ enum {
  	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
  	MVX_TASK	= BIT(1),	/* mode=task */
  	MVX_HINT	= BIT(2),	/* hint=1 */
@@ -544,7 +553,7 @@ index 1b66597f7..1621bc6d3 100644
  };
  
  #define MVX_FAST	(MVX_CPUFREQ | MVX_TASK)
-@@ -571,6 +573,7 @@ static void mvx_kick_worker(struct mvx *x)
+@@ -661,6 +663,7 @@ static void mvx_kick_worker(struct mvx *x)
  
  static void mvx_track(struct mvx *x, struct mvx_cluster *c, u64 now)
  {
@@ -552,7 +561,7 @@ index 1b66597f7..1621bc6d3 100644
  	unsigned long flags;
  	unsigned int s;
  	u32 agg;
-@@ -586,8 +589,73 @@ static void mvx_track(struct mvx *x, struct mvx_cluster *c, u64 now)
+@@ -676,8 +679,73 @@ static void mvx_track(struct mvx *x, struct mvx_cluster *c, u64 now)
  		else if (!agg && c->agg)
  			c->agg_ns += now - c->agg_t;
  		c->agg = agg;
@@ -626,7 +635,7 @@ index 1b66597f7..1621bc6d3 100644
  }
  
  void mvx_track_auto(struct mvx *x, unsigned int cl, u32 kbps)
-@@ -879,6 +947,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -980,6 +1048,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  		static_branch_disable(&mvx_hint_key);
  		mvx_hint_refresh(false);
  	}
@@ -636,7 +645,7 @@ index 1b66597f7..1621bc6d3 100644
  	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
  		if (!(need & i))
  			mvx_probe_off(x, i);
-@@ -959,6 +1030,8 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -1065,6 +1136,8 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		tracepoint_synchronize_unregister();
  		mvx_release_counters(x, true);
  	}
@@ -645,7 +654,7 @@ index 1b66597f7..1621bc6d3 100644
  	WRITE_ONCE(x->armed, x->armed | on);
  }
  
-@@ -975,6 +1048,8 @@ static unsigned int mvx_settings(void)
+@@ -1081,6 +1154,8 @@ static unsigned int mvx_settings(void)
  		w |= MVX_TASK;
  	if (mvx_hint_enabled())
  		w |= MVX_HINT;
@@ -654,7 +663,7 @@ index 1b66597f7..1621bc6d3 100644
  	return w;
  }
  
-@@ -1003,6 +1078,9 @@ static void mvx_reconfigure(struct mvx *x)
+@@ -1112,6 +1187,9 @@ static void mvx_reconfigure(struct mvx *x)
  	/* hinted cgroups that appeared, or were removed and created again */
  	if (x->armed & MVX_HINT)
  		mvx_hint_refresh(true);
@@ -664,7 +673,7 @@ index 1b66597f7..1621bc6d3 100644
  }
  
  static void mvx_maint(struct work_struct *work)
-@@ -1117,11 +1195,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1226,11 +1304,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		kicks += READ_ONCE(pc->kicks);
  	}
  	n += sysfs_emit_at(buf, n,
@@ -678,7 +687,15 @@ index 1b66597f7..1621bc6d3 100644
  	mutex_unlock(&x->vote_lock);
  out:
  	mutex_unlock(&mvx_active_lock);
-@@ -1341,6 +1419,7 @@ void mvx_module_exit(void)
+@@ -1254,6 +1332,7 @@ static ssize_t vote_stats_reset_store(struct device *dev, struct device_attribut
+ 	now = mvx_now();
+ 	x->stats_t0 = now;
+ 	x->worker_runs = 0;
++	mvx_em_reset_count();
+ 	for (i = 0; i < x->n_cl; i++) {
+ 		struct mvx_cluster *c = &x->cl[i];
+ 
+@@ -1450,6 +1529,7 @@ void mvx_module_exit(void)
  	if (mvx_hp_state > 0)
  		cpuhp_remove_multi_state(mvx_hp_state);
  	mvx_hint_exit();
@@ -703,10 +720,10 @@ index 5b7168436..7baf2cb3d 100644
   * The interconnect provider registers this device when it has the CPU
   * clusters' nodes (t6000/t6001/t6002). Clusters come from the device tree's
 diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
-index 28501871f..31564286d 100644
+index 28501871f..5964be8ae 100644
 --- a/drivers/soc/apple/cpu-memvote.h
 +++ b/drivers/soc/apple/cpu-memvote.h
-@@ -60,4 +60,30 @@ bool mvx_hint_task(struct task_struct *p);
+@@ -60,4 +60,32 @@ bool mvx_hint_task(struct task_struct *p);
  void mvx_hint_refresh(bool armed);
  void mvx_hint_exit(void);
  
@@ -725,6 +742,7 @@ index 28501871f..31564286d 100644
 +void mvx_em_refresh(void);
 +void mvx_em_vote_changed(void);
 +u64 mvx_em_update_count(void);
++void mvx_em_reset_count(void);
 +void mvx_em_exit(void);
 +#else
 +static inline bool mvx_em_enabled(void) { return false; }
@@ -733,6 +751,7 @@ index 28501871f..31564286d 100644
 +static inline void mvx_em_refresh(void) { }
 +static inline void mvx_em_vote_changed(void) { }
 +static inline u64 mvx_em_update_count(void) { return 0; }
++static inline void mvx_em_reset_count(void) { }
 +static inline void mvx_em_exit(void) { }
 +#endif
 +

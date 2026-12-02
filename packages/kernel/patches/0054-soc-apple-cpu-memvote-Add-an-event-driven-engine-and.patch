@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 00:17:55 +0000
-Subject: [PATCH 54/57] soc: apple: cpu-memvote: Add an event-driven engine and
+Subject: [PATCH] soc: apple: cpu-memvote: Add an event-driven engine and
  mode=cpufreq
 
 apple-cpu-memvote's policy (mode=auto) samples every CPU from a work
@@ -22,6 +22,17 @@ in atomic context, and a first policy on it, mode=cpufreq:
   (arch_scale_freq_ref()): freq_pct and bw_kbps as in the sampled
   policy, or a table (freq_map "pct:kbps,...") so a slower cluster asks
   for a lower fabric/DRAM step.
+
+The frequency only grades the request; the memory-bound CPUs gate it. A
+single memory-bound tick raises the request, but keeps it only for
+probe_hold_ms (5) after the demand ends; once a CPU of the cluster has
+been memory-bound for confirm_ticks (3) ticks in a row, it is kept for
+hold_ms after the last such tick. (First hardware test, without this:
+single ~1 ms windows over the threshold under compute-bound sha256 on
+10 threads, about 1.3 a second per cluster, each held for 100 ms, kept
+the P clusters' requests up 40-60 % of the time, +2.85 W. Raising at the
+first tick keeps the quick response, which a migrating memory-bound
+thread needs.)
 
 The engine has its own interconnect path per cluster beside the sampled
 policy's; the provider keeps the larger request and writes the PMP slot
@@ -61,10 +72,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |    4 +
  drivers/soc/apple/Makefile             |    1 +
- drivers/soc/apple/cpu-memvote-engine.c | 1189 ++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote-engine.c | 1231 ++++++++++++++++++++++++
  drivers/soc/apple/cpu-memvote.c        |   68 +-
- drivers/soc/apple/cpu-memvote.h        |   52 ++
- 5 files changed, 1306 insertions(+), 8 deletions(-)
+ drivers/soc/apple/cpu-memvote.h        |   52 +
+ 5 files changed, 1348 insertions(+), 8 deletions(-)
  create mode 100644 drivers/soc/apple/cpu-memvote-engine.c
  create mode 100644 drivers/soc/apple/cpu-memvote.h
 
@@ -94,10 +105,10 @@ index 6d16e2975..cfb837721 100644
 +apple-cpu-memvote-y += cpu-memvote-engine.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
 new file mode 100644
-index 000000000..7eb62d516
+index 000000000..667ad6520
 --- /dev/null
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -0,0 +1,1189 @@
+@@ -0,0 +1,1231 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR MIT
 +/*
 + * Apple SoC CPU cluster memory-bandwidth votes: the event-driven engine
@@ -110,7 +121,9 @@ index 000000000..7eb62d516
 + *   of CPU time (a cycle-counter overflow, which only fires while the CPU
 + *   runs), gated like the sampled policy on busy time; the cluster's
 + *   request follows its frequency (the cpu_frequency tracepoint), so a
-+ *   frequency change acts at once;
++ *   frequency change acts at once. The frequency only grades the request:
++ *   without memory-bound CPUs there is none. One memory-bound tick raises
++ *   it for probe_hold_ms; confirm_ticks in a row keep it for hold_ms;
 + *
 + * Each source of requests (fast: the cpufreq policy) has its own
 + * interconnect path per cluster, beside the sampled policy's; the
@@ -181,6 +194,15 @@ index 000000000..7eb62d516
 +
 +static unsigned int tick_kcyc = 3000;
 +static unsigned int min_interval_us = 1000;
++/*
++ * mode=cpufreq: one memory-bound tick raises the request, but only for
++ * probe_hold_ms; it is held for hold_ms only once a CPU of the cluster has
++ * been memory-bound for confirm_ticks ticks in a row. Single ~1 ms windows
++ * over the threshold happen under compute-bound load (a context switch, a
++ * cold cache) and must not cost a 100 ms request each.
++ */
++static unsigned int confirm_ticks = 3;
++static unsigned int probe_hold_ms = 5;
 +
 +static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
 +
@@ -188,6 +210,7 @@ index 000000000..7eb62d516
 +	struct icc_path *path;
 +	atomic_t want;			/* kB/s, set from any context */
 +	u64 below_since;		/* ns: want fell below applied */
++	u64 confirm_ns;			/* ns: last sustained (confirmed) demand */
 +	u32 applied;			/* kB/s in place; written under vote_lock */
 +	u64 last_write;			/* ns, under vote_lock */
 +	u64 changes, ups, ns_high, t_high;	/* statistics, under vote_lock */
@@ -216,6 +239,7 @@ index 000000000..7eb62d516
 +	bool offline;			/* going or gone offline: counts as nothing */
 +	bool stale;			/* last_* are not a baseline (yet) */
 +	bool bound;			/* counted in nbound */
++	u16 streak;			/* cpufreq: memory-bound ticks in a row */
 +	int cluster;
 +	u64 last_cyc, last_miss, last_ns;
 +	u64 ticks, switches, kicks;	/* statistics */
@@ -306,6 +330,12 @@ index 000000000..7eb62d516
 +module_param(min_interval_us, uint, 0644);
 +MODULE_PARM_DESC(min_interval_us,
 +		 "cpufreq, task, hints: at least this long between two changes of a cluster's request");
++module_param(confirm_ticks, uint, 0644);
++MODULE_PARM_DESC(confirm_ticks,
++		 "cpufreq: memory-bound ticks in a row before a request is held for hold_ms");
++module_param(probe_hold_ms, uint, 0644);
++MODULE_PARM_DESC(probe_hold_ms,
++		 "cpufreq: hold of a request not (yet) confirmed by confirm_ticks ticks");
 +
 +/*
 + * freq_map: "pct:kbps[,pct:kbps...]", ascending: a memory-bound cluster at
@@ -515,8 +545,15 @@ index 000000000..7eb62d516
 +	pc->stale = false;
 +
 +	memvote_get_tunables(&t);
-+	if (static_branch_unlikely(&mvx_cpufreq_key) && !stale)
-+		mvx_cpu_set_bound(x, pc, mvx_cpufreq_bound(x, pc, dc, dm, dt, &t));
++	if (static_branch_unlikely(&mvx_cpufreq_key) && !stale) {
++		bool bound = mvx_cpufreq_bound(x, pc, dc, dm, dt, &t);
++
++		pc->streak = bound ? min_t(unsigned int, pc->streak + 1, U16_MAX) : 0;
++		/* sustained: the request may be held for hold_ms (worker) */
++		if (bound && pc->streak >= max(READ_ONCE(confirm_ticks), 1U))
++			WRITE_ONCE(x->cl[pc->cluster].src[MVX_SRC_FAST].confirm_ns, now);
++		mvx_cpu_set_bound(x, pc, bound);
++	}
 +}
 +
 +static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
@@ -546,8 +583,10 @@ index 000000000..7eb62d516
 +	if (state == PWR_EVENT_EXIT || cpu != smp_processor_id())
 +		return;
 +	local_irq_save(flags);
-+	if (static_branch_unlikely(&mvx_cpufreq_key))
++	if (static_branch_unlikely(&mvx_cpufreq_key)) {
++		this_cpu_ptr(x->cpu)->streak = 0;
 +		mvx_cpu_set_bound(x, this_cpu_ptr(x->cpu), false);
++	}
 +	local_irq_restore(flags);
 +}
 +
@@ -624,12 +663,13 @@ index 000000000..7eb62d516
 +{
 +	struct mvx *x = container_of(work, struct mvx, vote_work.work);
 +	struct memvote_tunables t;
-+	u64 now, hold, gap, next = U64_MAX;
++	u64 now, hold, probe, gap, next = U64_MAX;
 +	unsigned int i, s;
 +	bool ready;
 +
 +	memvote_get_tunables(&t);
 +	hold = (u64)t.hold_ms * NSEC_PER_MSEC;
++	probe = min((u64)READ_ONCE(probe_hold_ms) * NSEC_PER_MSEC, hold);
 +	gap = (u64)READ_ONCE(min_interval_us) * NSEC_PER_USEC;
 +	ready = apple_pmp_dvfs_ready(x->report);
 +
@@ -642,16 +682,26 @@ index 000000000..7eb62d516
 +		for (s = 0; s < MVX_NR_SRC; s++) {
 +			struct mvx_src *v = &c->src[s];
 +			u32 want = ready ? atomic_read(&v->want) : 0;
++			/*
++			 * mode=cpufreq: a request is kept for hold_ms after its
++			 * last confirmed (sustained) demand, otherwise only for
++			 * probe_hold_ms after the demand ended
++			 */
++			bool split = s == MVX_SRC_FAST && t.mode == MEMVOTE_CPUFREQ;
++			u64 conf = split ? READ_ONCE(v->confirm_ns) + hold : 0;
++			u64 short_hold = split ? probe : hold;
++			/* when to look again while a request is held */
++			u64 recheck = conf > now ? conf : now + short_hold;
 +			u64 due = now;
 +
 +			if (want == v->applied) {
 +				/* the atomic side does not kick for less: look again */
 +				if (v->applied)
-+					next = min(next, now + hold);
++					next = min(next, recheck);
 +				continue;
 +			}
 +			if (want < v->applied && ready)
-+				due = max(due, READ_ONCE(v->below_since) + hold);
++				due = max3(due, READ_ONCE(v->below_since) + short_hold, conf);
 +			if (v->last_write)
 +				due = max(due, v->last_write + gap);
 +			if (due > now) {
@@ -664,7 +714,7 @@ index 000000000..7eb62d516
 +			else if (ready && (u32)atomic_read(&v->want) != v->applied)
 +				next = min(next, now + gap);
 +			else if (v->applied)
-+				next = min(next, now + hold);
++				next = min(next, recheck);
 +		}
 +	}
 +	mutex_unlock(&x->vote_lock);
@@ -867,13 +917,16 @@ index 000000000..7eb62d516
 +	/* the hotplug lock keeps mvx_cpu_offline() from counting meanwhile */
 +	cpus_read_lock();
 +	if (off & MVX_FAST) {
-+		for_each_possible_cpu(cpu)
++		for_each_possible_cpu(cpu) {
 +			per_cpu_ptr(x->cpu, cpu)->bound = false;
++			per_cpu_ptr(x->cpu, cpu)->streak = 0;
++		}
 +		for (i = 0; i < x->n_cl; i++) {
 +			struct mvx_src *v = &x->cl[i].src[MVX_SRC_FAST];
 +
 +			atomic_set(&x->cl[i].nbound, 0);
 +			atomic_set(&v->want, 0);
++			WRITE_ONCE(v->confirm_ns, 0);
 +			/* a re-armed policy takes over within the hold time */
 +			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
 +		}

@@ -10,7 +10,7 @@
 #   run-policies.sh [-o outdir] [-r rounds] [-d seconds] [-s settle]
 #                   [-p policies.conf] [-w workload,workload,...] [-P policy,...]
 #
-# Workloads: idle stream1 stream1e stream10 sha256x10 bursts migrate matvec
+# Workloads: idle stream1 stream1e stream10 sha256x10 bursts bursts-free migrate matvec
 # matvec1 pipe (default: all). Rounds alternate the policy order (forward,
 # backward, ...) so drift does not favour one policy. Before every policy
 # row all tunables are reset to their values at the start of the run (with
@@ -22,7 +22,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=results/$(date -u +%Y%m%d-%H%M%S)
 rounds=2 dur=30 settle=10 conf=$here/policies.conf
-workloads="idle stream1 stream1e stream10 sha256x10 bursts migrate matvec matvec1 pipe"
+workloads="idle stream1 stream1e stream10 sha256x10 bursts bursts-free migrate matvec matvec1 pipe"
 only=""
 while getopts "o:r:d:s:p:w:P:" o; do
 	case $o in
@@ -173,6 +173,8 @@ run_workload() { # name hintwrap
 	stream10)  $h "$W/stream" -t "$ncpu" -d "$dur" ;;
 	sha256x10) openssl speed -seconds "$dur" -multi "$ncpu" sha256 2>&1 | tail -n 3 ;;
 	bursts)    $h "$W/membursts" -b 5 -g 50 -w 1 -c "$pcpu" -d "$dur" ;;
+	# unpinned: every wake-up is a placement decision (EAS, em=1)
+	bursts-free) $h "$W/membursts" -b 5 -g 50 -w 1 -e "${cl_cpus[$ecl]}" -d "$dur" ;;
 	migrate)   $h "$W/migrate" -c "$onepercl" -p 50 -w 2 -d "$dur" ;;
 	matvec)    $h "$W/matvec" -t "$ncpu" -f f16 -d "$dur" ;;
 	matvec1)   $h "$W/matvec" -t 1 -f f16 -c "$pcpu" -d "$dur" ;;
@@ -225,6 +227,8 @@ for ((r = 1; r <= rounds; r++)); do
 				echo "param hint_cgroups=$(awk '{ print $1 }' "$P/hint_cgroups" | paste -sd,)"
 			} > "$d/$w.stats"
 			cat /sys/kernel/debug/interconnect/interconnect_summary > "$d/$w.icc" 2>/dev/null || true
+			# the CPU energy model as EAS saw it (em=1 changes power and cost)
+			grep -H . /sys/kernel/debug/energy_model/cpu*/ps:*/{power,cost} > "$d/$w.em" 2>/dev/null || true
 			sleep 5
 		done
 	done

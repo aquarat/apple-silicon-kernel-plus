@@ -1,22 +1,33 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
-Date: Wed, 2 Dec 2026 00:19:58 +0000
-Subject: [PATCH 55/57] soc: apple: cpu-memvote: Add mode=task, following each
- task's demand
+Date: Wed, 2 Dec 2026 13:40:30 +0000
+Subject: [PATCH] soc: apple: cpu-memvote: Add mode=task, following each task's
+ demand
 
 Both the sampled policy and mode=cpufreq find out that a cluster is
 memory-bound by watching it for a while; when a memory-bound task moves
 to another cluster, or is switched in after a compute-bound one, the
 request lags the task. mode=task asks for the task instead:
 
-- the cycle and L1D-miss counters of mode=cpufreq are read at each
-  context switch (sched_switch) and at each cycle-counter overflow, and
+- the cycle and L1D-miss counters of mode=cpufreq are read when a task
+  is switched out (sched_switch) and at each cycle-counter overflow, and
   what was counted since is charged to the task that ran it, as a
   decaying average of its misses per 1000 cycles in
-  task_struct::mem_demand (SCHED_MEM_DEMAND, selected here). It moves by
-  dc / (dc + tau) per sample, tau = task_tau_kcyc thousand cycles of the
-  task's own CPU time (6000: two ticks), and does not decay while the
-  task sleeps; a child starts with its parent's value;
+  task_struct::mem_demand (SCHED_MEM_DEMAND, selected here):
+  - only a stint of at least task_min_kcyc thousand cycles (1000) is a
+    sample of what it measured, less the misses of refilling a cold L1D
+    if it began at a switch-in; a shorter stint is a sample of zero.
+    Misses in a short stint are a cold cache being refilled, not demand
+    for bandwidth; counted as demand (the first hardware test), they
+    kept short-lived wake-ups and the tasks they forked "memory-bound",
+    and requests were held 82-93 % of the time at idle and 99.5 % under
+    compute-bound load;
+  - the average moves by dc / 2^shift per sample, 2^shift the power of
+    two at or below task_tau_kcyc thousand cycles (6000), at least one
+    unit down per stint, so a task that only wakes briefly decays; it
+    does not decay while the task sleeps;
+  - a new task (no CPU time yet) starts at zero rather than at its
+    parent's value, which fork copies;
 - a CPU counts as memory-bound while it runs a task whose average is at
   or above mpkc, from the moment the task is switched in, so the request
   follows the task to whichever cluster it runs on and is in place when
@@ -30,18 +41,21 @@ Only running tasks count: queued ones do not, since that would need
 enqueue/dequeue hooks; a queued task is switched in within a slice and
 asks then, and hold_ms keeps a request across short switches.
 
-The context-switch probe costs two local counter reads, a division and
-a few stores per switch while mode=task is armed, and nothing
-otherwise (the probe is not registered).
+The context-switch probe costs two local counter reads (none when the
+CPU comes out of idle), a shift and a few stores per switch while
+mode=task is armed (a division only after a long stint), and nothing
+otherwise (the probe is not registered). The first version, with two
+divisions and a call per switch, added 4 % to a pipe ping-pong on one
+CPU (1.59 against 1.53 us per round trip).
 
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |   6 +-
- drivers/soc/apple/cpu-memvote-engine.c | 105 ++++++++++++++++++++++++-
- drivers/soc/apple/cpu-memvote.c        |  14 ++--
+ drivers/soc/apple/cpu-memvote-engine.c | 172 ++++++++++++++++++++++++-
+ drivers/soc/apple/cpu-memvote.c        |  14 +-
  drivers/soc/apple/cpu-memvote.h        |   1 +
- 4 files changed, 114 insertions(+), 12 deletions(-)
+ 4 files changed, 181 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
 index 7304a5cf1..6767b0a80 100644
@@ -68,26 +82,29 @@ index 7304a5cf1..6767b0a80 100644
  endmenu
  
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index 7eb62d516..c014c3ee6 100644
+index 667ad6520..ab6c0080a 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -11,8 +11,14 @@
-  *   runs), gated like the sampled policy on busy time; the cluster's
-  *   request follows its frequency (the cpu_frequency tracepoint), so a
-  *   frequency change acts at once;
-+ * - mode=task: the same counters, read at each context switch and tick,
-+ *   are charged to the task that ran, as a decaying average of its misses
-+ *   per 1000 cycles (task_struct::mem_demand). A CPU counts as memory-bound
-+ *   while it runs a task whose average is at or above mpkc, from the
-+ *   moment the task is switched in, on whichever cluster; the cluster's
-+ *   request follows its frequency as above.
+@@ -13,8 +13,17 @@
+  *   frequency change acts at once. The frequency only grades the request:
+  *   without memory-bound CPUs there is none. One memory-bound tick raises
+  *   it for probe_hold_ms; confirm_ticks in a row keep it for hold_ms;
++ * - mode=task: the same counters, read when a task is switched out and at
++ *   each tick, are charged to the task that ran, as a decaying average of
++ *   its misses per 1000 cycles (task_struct::mem_demand). Only stints of at
++ *   least task_min_kcyc thousand cycles count as what they measured (less
++ *   the misses of refilling a cold cache); shorter ones count as no demand,
++ *   so tasks that only wake briefly decay to zero. A new task starts at
++ *   zero. A CPU counts as memory-bound while it runs a task whose average is
++ *   at or above mpkc, from the moment the task is switched in, on whichever
++ *   cluster; the cluster's request follows its frequency as above.
   *
 - * Each source of requests (fast: the cpufreq policy) has its own
 + * Each source of requests (fast: the cpufreq or task policy) has its own
   * interconnect path per cluster, beside the sampled policy's; the
   * provider keeps the largest request per cluster and writes
   * the PMP slot only when the request word changes. The atomic paths only
-@@ -52,6 +58,7 @@
+@@ -54,6 +63,7 @@
  #include <linux/tracepoint.h>
  #include <linux/workqueue.h>
  #include <trace/events/power.h>
@@ -95,7 +112,7 @@ index 7eb62d516..c014c3ee6 100644
  
  #include "cpu-memvote.h"
  
-@@ -65,24 +72,33 @@
+@@ -67,16 +77,23 @@
  /* What the settings ask the engine for */
  enum {
  	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
@@ -120,104 +137,184 @@ index 7eb62d516..c014c3ee6 100644
  /* Sources of requests, each with its own interconnect path per cluster */
  enum { MVX_SRC_FAST, MVX_NR_SRC };
  static const char * const mvx_src_names[MVX_NR_SRC] = { "fast" };
- 
- static unsigned int tick_kcyc = 3000;
- static unsigned int min_interval_us = 1000;
+@@ -92,8 +109,18 @@ static unsigned int min_interval_us = 1000;
+  */
+ static unsigned int confirm_ticks = 3;
+ static unsigned int probe_hold_ms = 5;
++/*
++ * mode=task: a task's average moves towards each sample by dc / tau, tau the
++ * power of two nearest task_tau_kcyc thousand cycles (a shift, no division
++ * per context switch); only stints of task_min_kcyc thousand cycles or more
++ * are sampled for what they did (a short stint mostly refills a cold cache:
++ * many misses, no bandwidth demand), shorter ones count as zero.
++ */
 +static unsigned int task_tau_kcyc = 6000;
++static unsigned int task_min_kcyc = 1000;
  
  static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
 +static DEFINE_STATIC_KEY_FALSE(mvx_task_key);
  
  struct mvx_src {
  	struct icc_path *path;
-@@ -206,6 +222,9 @@ MODULE_PARM_DESC(tick_kcyc,
- module_param(min_interval_us, uint, 0644);
- MODULE_PARM_DESC(min_interval_us,
- 		 "cpufreq, task, hints: at least this long between two changes of a cluster's request");
+@@ -129,6 +156,7 @@ struct mvx_cpu {
+ 	bool stale;			/* last_* are not a baseline (yet) */
+ 	bool bound;			/* counted in nbound */
+ 	u16 streak;			/* cpufreq: memory-bound ticks in a row */
++	bool cold;			/* task: the interval began at a switch-in */
+ 	int cluster;
+ 	u64 last_cyc, last_miss, last_ns;
+ 	u64 ticks, switches, kicks;	/* statistics */
+@@ -154,6 +182,10 @@ struct mvx {
+ 	unsigned int armed;		/* what runs now */
+ 	unsigned int probes;		/* registered tracepoint probes */
+ 	u64 period;			/* cycles per tick of the armed counters */
++	/* mode=task settings, cached for the context switch */
++	u32 task_thresh;		/* mpkc in task_struct::mem_demand.avg units */
++	unsigned int tau_shift;
++	u64 task_min;			/* cycles */
+ 	bool dead;
+ 	struct delayed_work maint;
+ 	struct hlist_node hp_node;
+@@ -225,6 +257,12 @@ MODULE_PARM_DESC(confirm_ticks,
+ module_param(probe_hold_ms, uint, 0644);
+ MODULE_PARM_DESC(probe_hold_ms,
+ 		 "cpufreq: hold of a request not (yet) confirmed by confirm_ticks ticks");
 +module_param(task_tau_kcyc, uint, 0644);
 +MODULE_PARM_DESC(task_tau_kcyc,
 +		 "task: a task's memory intensity averages over about this many thousand cycles");
++module_param(task_min_kcyc, uint, 0644);
++MODULE_PARM_DESC(task_min_kcyc,
++		 "task: shorter stints count as no memory demand (thousand cycles)");
  
  /*
   * freq_map: "pct:kbps[,pct:kbps...]", ascending: a memory-bound cluster at
-@@ -390,6 +409,33 @@ static bool mvx_cpufreq_bound(struct mvx *x, struct mvx_cpu *pc, u64 dc, u64 dm,
+@@ -409,6 +447,69 @@ static bool mvx_cpufreq_bound(struct mvx *x, struct mvx_cpu *pc, u64 dc, u64 dm,
  	return dc * 100000000ULL >= (u64)t->busy_pct * dt * khz;
  }
  
 +/*
-+ * mode=task: charge dc cycles with dm misses to the task that ran them. Its
-+ * average moves towards the new sample by dc / (dc + tau): over about
-+ * task_tau_kcyc thousand cycles of its own CPU time. It does not decay while
-+ * the task sleeps: how memory-bound it was when it last ran is the best
-+ * guess for when it runs next.
++ * mode=task: charge dc cycles with dm misses to the task that ran them.
++ *
++ * - A stint of at least task_min_kcyc thousand cycles is a sample of what it
++ *   measured; if it began at a switch-in (cold caches), the misses of
++ *   refilling the L1D are not counted. A shorter stint is a sample of zero:
++ *   misses there are a cold cache being refilled, not bandwidth demand (in
++ *   the first hardware test, counting them kept short-lived wake-ups, and
++ *   the tasks they forked, "memory-bound": requests were held 82-93 % of the
++ *   time at idle).
++ * - The average moves towards the sample by dc / 2^tau_shift (at least one
++ *   unit down per stint, so tasks that only wake briefly do decay), without
++ *   a division unless the stint is long.
++ * - It does not decay while the task sleeps: how memory-bound it was when
++ *   it last ran is the best guess for when it runs next.
 + */
-+static void mvx_task_account(struct task_struct *p, u64 dc, u64 dm)
++#define MVX_COLD_MISSES	4096	/* about twice the L1D lines of a P core */
++
++static void mvx_task_account(struct mvx *x, struct mvx_cpu *pc, struct task_struct *p,
++			     u64 dc, u64 dm)
 +{
-+	u64 tau = (u64)max(READ_ONCE(task_tau_kcyc), 1U) * 1000, sample, avg;
++	unsigned int shift = READ_ONCE(x->tau_shift);
++	u64 avg, sample = 0, d;
 +
 +	if (is_idle_task(p) || !dc)
 +		return;
-+	dc = min_t(u64, dc, U32_MAX);
-+	dm = min(dm, dc);
-+	sample = min_t(u64, div64_u64(dm * (1000 << MVX_AVG_SHIFT), dc), U16_MAX);
++	if (dc >= READ_ONCE(x->task_min)) {
++		if (pc->cold)
++			dm = dm > MVX_COLD_MISSES ? dm - MVX_COLD_MISSES : 0;
++		dc = min_t(u64, dc, U32_MAX);
++		dm = min(dm, dc);
++		sample = min_t(u64, div64_u64(dm * (1000 << MVX_AVG_SHIFT), dc), U16_MAX);
++	}
 +	avg = READ_ONCE(p->mem_demand.avg);
-+	avg = div64_u64(avg * tau + sample * dc, tau + dc);
++	if (dc >= BIT_ULL(shift)) {
++		avg = sample;
++	} else if (sample >= avg) {
++		avg += ((sample - avg) * dc) >> shift;
++	} else {
++		d = ((avg - sample) * dc + BIT_ULL(shift) - 1) >> shift;
++		avg -= min(d, avg - sample);
++	}
 +	WRITE_ONCE(p->mem_demand.avg, avg);
 +}
 +
-+static bool mvx_task_bound(struct task_struct *p, const struct memvote_tunables *t)
++static bool mvx_task_bound(struct mvx *x, struct task_struct *p)
 +{
-+	return !is_idle_task(p) &&
-+	       READ_ONCE(p->mem_demand.avg) >= ((u64)t->mpkc << MVX_AVG_SHIFT);
++	return !is_idle_task(p) && READ_ONCE(p->mem_demand.avg) >= READ_ONCE(x->task_thresh);
++}
++
++/* Settings of the task policy, cached for the context-switch path */
++static void mvx_refresh_task(struct mvx *x)
++{
++	struct memvote_tunables t;
++	u64 tau = (u64)max(READ_ONCE(task_tau_kcyc), 1U) * 1000;
++
++	memvote_get_tunables(&t);
++	WRITE_ONCE(x->task_thresh, min_t(u64, (u64)t.mpkc << MVX_AVG_SHIFT, U32_MAX));
++	WRITE_ONCE(x->tau_shift, fls64(tau) - 1);
++	/* a tick interval is never "short" */
++	WRITE_ONCE(x->task_min, min((u64)READ_ONCE(task_min_kcyc) * 1000, x->period));
 +}
 +
  /* Overflow of a CPU's cycle counter: ~tick_kcyc thousand cycles of CPU time */
  static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struct pt_regs *regs)
  {
-@@ -415,8 +461,41 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
+@@ -434,7 +535,13 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
  	pc->stale = false;
  
  	memvote_get_tunables(&t);
--	if (static_branch_unlikely(&mvx_cpufreq_key) && !stale)
+-	if (static_branch_unlikely(&mvx_cpufreq_key) && !stale) {
 +	if (static_branch_unlikely(&mvx_task_key)) {
 +		/* the interrupted task ran these cycles */
 +		if (!stale)
-+			mvx_task_account(current, dc, dm);
-+		mvx_cpu_set_bound(x, pc, mvx_task_bound(current, &t));
++			mvx_task_account(x, pc, current, dc, dm);
++		pc->cold = false;
++		mvx_cpu_set_bound(x, pc, mvx_task_bound(x, current));
 +	} else if (static_branch_unlikely(&mvx_cpufreq_key) && !stale) {
- 		mvx_cpu_set_bound(x, pc, mvx_cpufreq_bound(x, pc, dc, dm, dt, &t));
-+	}
-+}
-+
+ 		bool bound = mvx_cpufreq_bound(x, pc, dc, dm, dt, &t);
+ 
+ 		pc->streak = bound ? min_t(unsigned int, pc->streak + 1, U16_MAX) : 0;
+@@ -445,6 +552,40 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
+ 	}
+ }
+ 
 +/* runqueue lock held, interrupts off: nothing here sleeps or wakes a task */
 +static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
 +			     struct task_struct *next, unsigned int prev_state)
 +{
 +	struct mvx *x = data;
 +	struct mvx_cpu *pc = this_cpu_ptr(x->cpu);
-+	struct memvote_tunables t;
 +	u64 cyc, miss;
 +
 +	pc->switches++;
 +	if (pc->cluster < 0)
 +		return;
 +	if (static_branch_unlikely(&mvx_task_key)) {
-+		if (!mvx_read(pc, &cyc, &miss)) {
++		/*
++		 * Charge the task going out. Coming out of idle there is nothing
++		 * to charge: the baseline read when the CPU went idle stands
++		 * (an idle CPU counts few cycles), which saves the read.
++		 */
++		if (!is_idle_task(prev) && !mvx_read(pc, &cyc, &miss)) {
 +			if (!pc->stale)
-+				mvx_task_account(prev, cyc - pc->last_cyc, miss - pc->last_miss);
++				mvx_task_account(x, pc, prev, cyc - pc->last_cyc,
++						 miss - pc->last_miss);
 +			pc->last_cyc = cyc;
 +			pc->last_miss = miss;
-+			pc->last_ns = mvx_now();
 +			pc->stale = false;
 +		}
++		pc->cold = true;
++		/* a new task starts at zero, not at its parent's average */
++		if (!READ_ONCE(next->se.sum_exec_runtime))
++			WRITE_ONCE(next->mem_demand.avg, 0);
 +		/* a known memory-bound task asks at once, wherever it runs now */
-+		memvote_get_tunables(&t);
-+		mvx_cpu_set_bound(x, pc, mvx_task_bound(next, &t));
++		mvx_cpu_set_bound(x, pc, mvx_task_bound(x, next));
 +	}
- }
- 
++}
++
  static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
-@@ -715,6 +794,9 @@ static int mvx_probe_on(struct mvx *x, unsigned int p)
+ {
+ 	struct mvx *x = data;
+@@ -754,6 +895,9 @@ static int mvx_probe_on(struct mvx *x, unsigned int p)
  	case MVX_P_IDLE:
  		ret = register_trace_cpu_idle(mvx_cpu_idle, x);
  		break;
@@ -227,7 +324,7 @@ index 7eb62d516..c014c3ee6 100644
  	}
  	if (ret)
  		dev_warn_once(x->dev, "tracepoint probe %#x: %d\n", p, ret);
-@@ -734,6 +816,9 @@ static void mvx_probe_off(struct mvx *x, unsigned int p)
+@@ -773,6 +917,9 @@ static void mvx_probe_off(struct mvx *x, unsigned int p)
  	case MVX_P_IDLE:
  		unregister_trace_cpu_idle(mvx_cpu_idle, x);
  		break;
@@ -237,7 +334,7 @@ index 7eb62d516..c014c3ee6 100644
  	}
  	x->probes &= ~p;
  }
-@@ -746,6 +831,8 @@ static unsigned int mvx_probes_for(unsigned int armed)
+@@ -785,6 +932,8 @@ static unsigned int mvx_probes_for(unsigned int armed)
  		p |= MVX_P_FREQ;
  	if (armed & MVX_CPUFREQ)
  		p |= MVX_P_IDLE;
@@ -246,7 +343,7 @@ index 7eb62d516..c014c3ee6 100644
  	return p;
  }
  
-@@ -756,7 +843,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -795,7 +944,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  
  	if (off & MVX_CPUFREQ)
  		static_branch_disable(&mvx_cpufreq_key);
@@ -257,11 +354,20 @@ index 7eb62d516..c014c3ee6 100644
  		if (!(need & i))
  			mvx_probe_off(x, i);
  	/* no probe or disabled branch of the hot paths runs any more */
-@@ -805,6 +894,12 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -809,6 +960,7 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+ 		for_each_possible_cpu(cpu) {
+ 			per_cpu_ptr(x->cpu, cpu)->bound = false;
+ 			per_cpu_ptr(x->cpu, cpu)->streak = 0;
++			per_cpu_ptr(x->cpu, cpu)->cold = false;
+ 		}
+ 		for (i = 0; i < x->n_cl; i++) {
+ 			struct mvx_src *v = &x->cl[i].src[MVX_SRC_FAST];
+@@ -847,6 +999,13 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		else
  			static_branch_enable(&mvx_cpufreq_key);
  	}
 +	if (on & MVX_TASK) {
++		mvx_refresh_task(x);
 +		if (mvx_probe_on(x, MVX_P_SWITCH))
 +			on &= ~MVX_TASK;
 +		else
@@ -270,7 +376,7 @@ index 7eb62d516..c014c3ee6 100644
  	/* no fast policy came up after all: take its common part down again */
  	if (fast && !(on & MVX_FAST)) {
  		mvx_probe_off(x, MVX_P_FREQ);
-@@ -823,6 +918,8 @@ static unsigned int mvx_settings(void)
+@@ -865,6 +1024,8 @@ static unsigned int mvx_settings(void)
  	memvote_get_tunables(&t);
  	if (t.mode == MEMVOTE_CPUFREQ)
  		w |= MVX_CPUFREQ;
@@ -279,6 +385,16 @@ index 7eb62d516..c014c3ee6 100644
  	return w;
  }
  
+@@ -890,6 +1051,9 @@ static void mvx_reconfigure(struct mvx *x)
+ 		mvx_create_counters(x);
+ 		mvx_refresh_freq(x, false);
+ 	}
++	/* mpkc, task_tau_kcyc, task_min_kcyc may have changed */
++	if (x->armed & MVX_TASK)
++		mvx_refresh_task(x);
+ }
+ 
+ static void mvx_maint(struct work_struct *work)
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
 index 4f08396ff..d01525b36 100644
 --- a/drivers/soc/apple/cpu-memvote.c

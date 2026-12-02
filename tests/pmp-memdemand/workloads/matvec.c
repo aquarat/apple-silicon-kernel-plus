@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * A token-generation-like mat-vec on the CPU: y = W x with W rows x cols
- * (default 14336 x 4096, one FFN projection of an 8B model), f32 or f16
- * weights, rows split over threads, repeated like decoding steps. It is
- * memory-bound: every step reads all of W. Reports weight GB/s.
+ * (default 14336 x 4096, one FFN projection of an 8B model), f16 or f32
+ * weights, f32 accumulation, rows split over threads, repeated like decoding
+ * steps. Every step reads all of W once (117 MB in f16, more than the
+ * system cache), so it is memory-bound like llama.cpp's token generation.
+ * Reports weight bytes per second.
  *
- *   matvec [-t threads] [-r rows] [-k cols] [-f f32|f16] [-n steps | -d s] [-c cpus]
+ * The inner loops use NEON: f16 with FMLAL (f16 products accumulated in
+ * f32, FEAT_FHM, which M1 has), f32 with FMLA, 8 accumulators. A scalar
+ * loop with f16 -> f32 conversions is compute-bound on M1 (~10 GB/s).
+ *
+ *   matvec [-t threads] [-r rows] [-k cols] [-f f16|f32] [-n steps | -d s] [-c cpus]
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -15,13 +21,16 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 static int nthreads = 4, steps = 50, ncpus, f16;
 static size_t rows = 14336, cols = 4096;
 static double duration;
 static int cpus[256];
-static float *wf, *x, *y;
-static _Float16 *wh;
+static float *wf, *xf, *y;
+static _Float16 *wh, *xh;
 static pthread_barrier_t bar;
 static volatile int stop;
 
@@ -31,6 +40,66 @@ static double now(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+static float row_f16(const _Float16 *w, const _Float16 *x, size_t k)
+{
+	size_t i = 0;
+	float acc = 0;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_FML)
+	float32x4_t s[8];
+	int j;
+
+	for (j = 0; j < 8; j++)
+		s[j] = vdupq_n_f32(0);
+	for (; i + 32 <= k; i += 32) {
+		float16x8_t w0 = vld1q_f16((const float16_t *)w + i);
+		float16x8_t w1 = vld1q_f16((const float16_t *)w + i + 8);
+		float16x8_t w2 = vld1q_f16((const float16_t *)w + i + 16);
+		float16x8_t w3 = vld1q_f16((const float16_t *)w + i + 24);
+		float16x8_t x0 = vld1q_f16((const float16_t *)x + i);
+		float16x8_t x1 = vld1q_f16((const float16_t *)x + i + 8);
+		float16x8_t x2 = vld1q_f16((const float16_t *)x + i + 16);
+		float16x8_t x3 = vld1q_f16((const float16_t *)x + i + 24);
+
+		s[0] = vfmlalq_low_f16(s[0], w0, x0);
+		s[1] = vfmlalq_high_f16(s[1], w0, x0);
+		s[2] = vfmlalq_low_f16(s[2], w1, x1);
+		s[3] = vfmlalq_high_f16(s[3], w1, x1);
+		s[4] = vfmlalq_low_f16(s[4], w2, x2);
+		s[5] = vfmlalq_high_f16(s[5], w2, x2);
+		s[6] = vfmlalq_low_f16(s[6], w3, x3);
+		s[7] = vfmlalq_high_f16(s[7], w3, x3);
+	}
+	for (j = 1; j < 8; j++)
+		s[0] = vaddq_f32(s[0], s[j]);
+	acc = vaddvq_f32(s[0]);
+#endif
+	for (; i < k; i++)
+		acc += (float)w[i] * (float)x[i];
+	return acc;
+}
+
+static float row_f32(const float *w, const float *x, size_t k)
+{
+	size_t i = 0;
+	float acc = 0;
+#if defined(__aarch64__)
+	float32x4_t s[8];
+	int j;
+
+	for (j = 0; j < 8; j++)
+		s[j] = vdupq_n_f32(0);
+	for (; i + 32 <= k; i += 32)
+		for (j = 0; j < 8; j++)
+			s[j] = vfmaq_f32(s[j], vld1q_f32(w + i + 4 * j), vld1q_f32(x + i + 4 * j));
+	for (j = 1; j < 8; j++)
+		s[0] = vaddq_f32(s[0], s[j]);
+	acc = vaddvq_f32(s[0]);
+#endif
+	for (; i < k; i++)
+		acc += w[i] * x[i];
+	return acc;
 }
 
 static void *worker(void *arg)
@@ -45,6 +114,7 @@ static void *worker(void *arg)
 		CPU_SET(cpus[id % ncpus], &set);
 		sched_setaffinity(0, sizeof(set), &set);
 	}
+	/* first touch by the thread that reads the rows */
 	for (r = lo; r < hi; r++)
 		for (k = 0; k < cols; k++) {
 			if (f16)
@@ -56,17 +126,8 @@ static void *worker(void *arg)
 		pthread_barrier_wait(&bar);
 		if (stop)
 			break;
-		for (r = lo; r < hi; r++) {
-			float acc = 0;
-
-			if (f16)
-				for (k = 0; k < cols; k++)
-					acc += (float)wh[r * cols + k] * x[k];
-			else
-				for (k = 0; k < cols; k++)
-					acc += wf[r * cols + k] * x[k];
-			y[r] = acc;
-		}
+		for (r = lo; r < hi; r++)
+			y[r] = f16 ? row_f16(wh + r * cols, xh, cols) : row_f32(wf + r * cols, xf, cols);
 		pthread_barrier_wait(&bar);
 	}
 	return NULL;
@@ -94,7 +155,7 @@ int main(int argc, char **argv)
 				cpus[ncpus++] = atoi(tok);
 			break;
 		default:
-			fprintf(stderr, "usage: %s [-t n] [-r rows] [-k cols] [-f f32|f16] [-n steps|-d s] [-c cpus]\n",
+			fprintf(stderr, "usage: %s [-t n] [-r rows] [-k cols] [-f f16|f32] [-n steps|-d s] [-c cpus]\n",
 				argv[0]);
 			return 2;
 		}
@@ -104,11 +165,16 @@ int main(int argc, char **argv)
 	wbytes = rows * cols * (f16 ? sizeof(_Float16) : sizeof(float));
 	if (posix_memalign(f16 ? (void **)&wh : (void **)&wf, 16384, wbytes))
 		return 1;
-	x = calloc(cols, sizeof(*x));
+	xf = calloc(cols, sizeof(*xf));
+	xh = calloc(cols, sizeof(*xh));
 	y = calloc(rows, sizeof(*y));
 	th = calloc(nthreads, sizeof(*th));
-	for (i = 0; i < (long)cols; i++)
-		x[i] = 1.0f / (1 + i % 13);
+	if (!xf || !xh || !y || !th)
+		return 1;
+	for (i = 0; i < (long)cols; i++) {
+		xf[i] = 1.0f / (1 + i % 13);
+		xh[i] = (_Float16)xf[i];
+	}
 	pthread_barrier_init(&bar, NULL, nthreads + 1);
 	for (i = 0; i < nthreads; i++)
 		pthread_create(&th[i], NULL, worker, (void *)i);
