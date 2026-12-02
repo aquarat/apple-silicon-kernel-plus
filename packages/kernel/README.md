@@ -184,7 +184,7 @@ kernel (`pmp_icc=1`, the default) instead of writing the slot itself.
 
 Nothing changes on machines without the PMP running (the requests are not
 written; the CPU votes are not sampled), or on t6002, t8112 and t8103 (no
-provider).
+provider; 0045-0049 add t6002, below).
 
 Measured on an M1 Max (14", 7.3.1 with these patches, PMP running,
 SMC system power):
@@ -252,6 +252,30 @@ As with 0030-0034, nothing changes without the PMP running: these device
 trees are only used when m1n1's stage 2 is rebuilt from them with
 `APPLE_USE_PMP`, and the report is never written while the PMP is not
 running.
+
+### The PMP on M1 Ultra and M2, patches 0045-0049
+
+Constants, design, the neural-engine question and the hardware tests still
+needed: [docs/pmp-t6002-t8112.md](../../docs/pmp-t6002-t8112.md).
+Compile-tested only; no t6002 or t8112 has run them.
+
+- 0045: `pmp-report`: t8112's DVFS request slots (dashboard indices
+  168-183);
+- 0046: `apple-pmp-icc` checks its agents' slots against the machine's own
+  `soc-device` table (which m1n1 copies from Apple's device tree when it
+  starts the PMP). New SoCs require it; on t6000/t6001 the result is only
+  logged (`agent slots match the ADT soc-device table`) and nothing else
+  changes;
+- 0047: `apple-cpu-memvote` handles up to six clusters;
+- 0048: the provider on t6002: both dies' clusters (slots 0-2 and 21-23)
+  and AVE0, t6001's bandwidth steps; and t8112's slots, without request
+  levels (its PMP has no fabric domain, and nothing has been measured), so
+  no provider on t8112;
+- 0049: t6002 keeps the GPU's `report@9` (one GPU agent for both dies).
+
+On t6002 and t8112 the provider only registers when m1n1 started the PMP,
+so machines with Fedora's device trees see no change. t6000/t6001 device
+trees are byte-identical to before.
 
 ### Backports from mainline, patch 0040
 

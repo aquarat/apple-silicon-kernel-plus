@@ -212,8 +212,11 @@ Not listed:
 | board | why |
 |---|---|
 | `t6000-j316s`, `t6001-j316c` (16" MacBook Pro), `t6001-j375c` (Mac Studio, M1 Max) | `check` passes on 7.3.4 `plus5`, but the PMP has not been booted on them. One boot with the fixup (as above, with someone able to reach macOS recovery) would validate them. |
-| `t6002-j375d` (Mac Studio, M1 Ultra) | the 7.3.4 source's own `APPLE_USE_PMP` build does not compile (die 1's MSR scalers reference report entries that do not exist); die 1 has no report entries for its encoders; 0037 deletes the GPU report there; the PMP has never run on a two-die machine |
-| `t8112` (M2) | the PMP firmware crashes about 80 ms in unless the neural engine's power domain is kept on, and the encoder was slower with the PMP; 7.3.4 moves the MSR scaler there too, which the fixup does not cover (`check` fails) |
+| `t6002-j375d` (Mac Studio, M1 Ultra) | the 7.3.4 source's own `APPLE_USE_PMP` build does not compile (die 1's MSR scalers reference report entries that do not exist); `pmp-dtb` handles one `/soc` only; die 1 has no report entries for its encoders; the PMP has never run on a two-die machine. The kernel side (0045-0049: CPU requests for both dies, the GPU report) is there but untested |
+| `t8112` (M2) | the PMP firmware crashed about 80 ms in with the neural engine's power domain off (7.3.4's tree now keeps it on while the PMP runs, which a test here checks), and the encoder was slower with the PMP; 7.3.4 moves the MSR scaler and the GPU there too, which the fixup does not cover (`check` fails); no CPU request levels yet |
+
+What adding t6002 or t8112 would take is listed in
+[pmp-t6002-t8112.md](pmp-t6002-t8112.md#apple-pmp-enable-on-t6002-and-t8112).
 | `t8103` (M1) | an older PMP without Linux support |
 | t602x and later | not tried |
 
@@ -290,7 +293,8 @@ is now `video-codec@`).
   byte-identical to the ones that booted; both pass `check` against
   their flag builds; every other board, a modified tree, the wrong board,
   an already patched tree and a mismatched digest are refused; `boot.bin`
-  parsing.
+  parsing; and that the t8112 tree keeps the neural engine's domain on
+  while the PMP's is (a precondition for any future t8112 row).
 - `tests/test_trial.py`: the whole trial on a fake machine (a directory
   with an EFI partition, boot entries, `/proc` and `/sys` files and
   stand-ins for grubby, grub2-editenv, systemctl and journalctl): check and

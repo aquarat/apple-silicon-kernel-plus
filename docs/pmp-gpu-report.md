@@ -10,7 +10,7 @@ memory bandwidth while the power management coprocessor (PMP) runs. Summary in
 |---|---|---|
 | t6000 (M1 Pro) | MacBook Pro 14"/16" (J314s, J316s) | entry added (`report@9`) |
 | t6001 (M1 Max) | MacBook Pro 14"/16" (J314c, J316c), Mac Studio (J375c) | entry added, **tested on a 14" M1 Max** |
-| t6002 (M1 Ultra) | Mac Studio (J375d) | entry deleted: the PMP has not been run on a two-die machine |
+| t6002 (M1 Ultra) | Mac Studio (J375d) | entry deleted by 0037; kept from 0049 ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)), untested: the PMP has not been run on a two-die machine |
 | t602x and later, t8112, t8103 | | not covered |
 
 The patches only matter when the PMP runs. That needs a device tree built with `APPLE_USE_PMP`
@@ -154,7 +154,10 @@ in GB/s:
 - **Entry unbind not exercised on hardware:** unbinding an entry through sysfs was only
   compile-tested.
 - **t6002:** its Apple device tree also lists a single `GFX` device (id 10), but the PMP has not
-  been run on a two-die machine.
+  been run on a two-die machine. 0049 keeps the entry on t6002 (one GPU agent for both dies, bit 9
+  by either numbering rule; untested on hardware): [pmp-t6002-t8112.md](pmp-t6002-t8112.md).
+- **t8112:** Asahi's own entry, the GPU's power domain; whether its bit (4) is right is an open
+  question ([pmp-t6002-t8112.md](pmp-t6002-t8112.md#t8112-gfx-report-bit)).
 - **t602x and later:** not covered.
 - **Power trade-off:** about 10 W more under sustained GPU memory load. It is the PMP's own policy
   (Apple's thresholds), not a Linux choice.

@@ -58,6 +58,11 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0041-cpuidle-apple-Make-the-power-down-state-s-timing-tun.patch` | cpuidle-apple: power-down residency and exit latency as parameters | [cpuidle-apple-pd-residency.md](cpuidle-apple-pd-residency.md) (A/B: [cpu-power-ab.md](cpu-power-ab.md)) |
 | `0042-cpufreq-Lower-cpuinfo.max_freq-again-when-software-b.patch` | cpufreq: boost=0 after boost=1 restores the non-boost limit | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
 | `0043-arch_topology-Include-boost-frequencies-in-the-capac.patch` | arch_topology: boost frequencies in the capacity reference (schedutil can use boost) | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
+| `0045-pmdomain-apple-pmp-report-Add-t8112-s-DVFS-request-s.patch` | PMP: t8112's request slots | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
+| `0046-interconnect-apple-pmp-icc-Check-the-agents-slots-ag.patch` | PMP: check the slot tables against the ADT | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
+| `0047-soc-apple-cpu-memvote-Handle-up-to-six-CPU-clusters.patch` | PMP: CPU votes for six clusters | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
+| `0048-interconnect-apple-pmp-icc-Add-t6002-and-t8112-s-slo.patch` | PMP: provider on t6002, t8112's slots | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
+| `0049-arm64-dts-apple-t6002-Report-the-GPU-to-the-PMP-whil.patch` | PMP: report the GPU (t6002) | [pmp-t6002-t8112.md](pmp-t6002-t8112.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)
