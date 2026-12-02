@@ -257,7 +257,9 @@ running.
 
 Constants, design, the neural-engine question and the hardware tests still
 needed: [docs/pmp-t6002-t8112.md](../../docs/pmp-t6002-t8112.md).
-Compile-tested only; no t6002 or t8112 has run them.
+Compile-tested only on t6002 and t8112; no such machine has run them. On
+t6000/t6001 nothing changes but a log line; regression-tested on an M1 Max
+with the PMP running (slot check, STREAM and the GPU report as before).
 
 - 0045: `pmp-report`: t8112's DVFS request slots (dashboard indices
   168-183);
