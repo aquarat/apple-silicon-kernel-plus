@@ -9,6 +9,13 @@ the MSR node to a running device tree that has none.
 
 Measurements, tests and limitations: [docs/apple-msr.md](../../docs/apple-msr.md).
 
+**Not usable yet.** On an M1 Pro the driver (stock and with these fixes)
+never completes a job: it attaches neither of the MSR's two power domains.
+Attaching them reset the machine in the one test so far. Details and next
+steps in the document. Do not install this on a machine that does other
+work, and do not open the in-tree `apple-msr` device on a 7.3 kernel with a
+7.3 device tree: the first job hangs the opening process until a restart.
+
 ## What it does
 
 - One V4L2 mem2mem video device (`apple-msr`, multi-planar API). The

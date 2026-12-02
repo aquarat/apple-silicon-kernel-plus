@@ -43,10 +43,46 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
      interrupt handler dereferenced a NULL context when no job ran. A
      2-second watchdog now fails the job and resets the block.
 
-## Testing
+## Status: does not work yet
 
-Method (lab M1 Max, t6001, one-shot boots of this project's 7.3.4 kernel,
-the boot image's 7.1 device tree, so `msr-overlay` adds the node):
+**The driver as shipped never completes a job on an M1 Pro, and the obvious
+fix reset the machine. This package is not usable yet; do not install it
+on a machine that does other work.** What was run (2026-12-02, one M1 Pro,
+t6000, this project's 7.3.4 kernel and the 7.3.4 device tree in the boot
+image, PMP running):
+
+1. **The node and the stock driver.** With a 7.3.4 tree the node is in the
+   boot device tree and the in-tree `apple-msr` binds at boot
+   (`HW Version: b001f`, `/dev/video1`); `msr-overlay` is not needed
+   there. Its DART initialises (16 streams, 32 -> 42-bit).
+2. **The first job never completed.** `msrtest` (1920x1080 NV12 to
+   1280x720 NV12, MMAP buffers) queued one job: no interrupt arrived (the
+   line's count stayed 0, nothing logged), and closing the device then
+   blocked the process in `v4l2_m2m_cancel_job` (uninterruptible) until
+   the machine was restarted: the hang patch 0002's watchdog is for.
+3. **Cause: no power domain is attached.** The node has two power domains
+   (here the PMP report entry `pmp-msr0` and `msr0_ase_core`). The driver
+   core attaches a device's domain only when there is exactly one, and the
+   driver does not attach them itself, so runtime PM powers nothing. genpd
+   showed `pmp-msr0` and `msr0_ase_core` off with the device "active";
+   `msr0` was on only because the DART uses it.
+4. **Attaching both domains reset the SoC.** A third patch,
+   `devm_pm_domain_attach_list()` in probe (the way the ISP driver attaches
+   its domains), was loaded in place of the stock module: the machine reset
+   within about a second of `insmod` (PMU "1 boot error, 0 panics"; no
+   kernel log survived) and came back on the same kernel. That patch is not
+   in this package.
+
+Candidate causes, not yet separated: powering the ASE core (or the
+`pmp-msr0` report entry) in the order genpd chose; the PMP's handling of a
+report entry turned on while it runs; or a register access during probe
+while one domain was still off. Next steps belong on a lab machine with a
+dead-man timer, one variable per boot: attach only `msr0_ase_core` on a
+tree without the PMP (`msr-overlay` without `pmp=1` on an older tree gives
+exactly that); then only the PMP entry; and trace macOS's MSR power-up
+under the m1n1 hypervisor if both fail.
+
+### Test method, for when it runs
 
 - Correctness: `msrtest` (a small V4L2 client) converts the same frames as
   FFmpeg's swscale with exact rounding and full chroma interpolation
@@ -58,11 +94,9 @@ the boot image's 7.1 device tree, so `msr-overlay` adds the node):
   SMC "Total System Power" sampled at 5 Hz during the run, against the
   same jobs on the CPU (FFmpeg swscale, one thread and all threads).
 - The dma-buf chain: MSR CAPTURE buffers exported and queued on the AVE
-  encoder's OUTPUT queue (`msr2ave`), and GStreamer where available.
-
-Results: see below.
-
-<!-- results -->
+  encoder's OUTPUT queue (`msr2ave`), and GStreamer's
+  `v4l2slh264dec ! v4l2convert ! v4l2h264enc` (AVD, MSR, AVE; all three
+  elements are in Fedora's GStreamer 1.28).
 
 ## Limitations and open items
 
