@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:58:19 +0000
+Subject: [PATCH] cpufreq: Lower cpuinfo.max_freq again when software boost is
+ turned off
+
+Turning boost on and off again through the software boost helper leaves
+the highest boost frequency as the limit. On an M1 Pro with
+apple-soc-cpufreq, after "echo 1 > boost; echo 0 > boost" the performance
+clusters keep cpuinfo_max_freq and scaling_max_freq at 3228000 instead
+of 3036000, so boost stays in effect while it reads as off.
+
+cpufreq_boost_set_sw() recomputes the limits with
+cpufreq_frequency_table_cpuinfo(), which since commit 538b0188da46
+("cpufreq: ACPI: Set cpuinfo.max_freq directly if max boost is known")
+only raises cpuinfo.max_freq, so that acpi-cpufreq can set it above its
+table. With boost turned off, the table's maximum (3036000) is below the
+boost value left in cpuinfo.max_freq (3228000), and the value stays.
+policy_set_boost() then sets the boost QoS limit to that cpuinfo.max_freq,
+which keeps scaling_max_freq at the boost frequency too.
+
+The drivers that use cpufreq_boost_set_sw() (apple-soc, cpufreq-dt,
+loongson3, powernv, qcom-cpufreq-hw, scmi) take cpuinfo.max_freq from
+their tables only. Set it to the table's maximum for the new boost state
+there, and leave cpufreq_frequency_table_cpuinfo() as it is for drivers
+that set their own.
+
+Fixes: 538b0188da46 ("cpufreq: ACPI: Set cpuinfo.max_freq directly if max boost is known")
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/cpufreq/cpufreq.c | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index 54dde84..6f2e6cc 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -2797,16 +2797,35 @@ EXPORT_SYMBOL_GPL(cpufreq_update_limits);
+  *********************************************************************/
+ int cpufreq_boost_set_sw(struct cpufreq_policy *policy, int state)
+ {
++	struct cpufreq_frequency_table *pos;
++	unsigned int max_freq = 0;
+ 	int ret;
+ 
+ 	if (!policy->freq_table)
+ 		return -ENXIO;
+ 
+ 	ret = cpufreq_frequency_table_cpuinfo(policy);
+-	if (ret)
++	if (ret) {
+ 		pr_err("%s: Policy frequency update failed\n", __func__);
++		return ret;
++	}
+ 
+-	return ret;
++	/*
++	 * cpufreq_frequency_table_cpuinfo() never lowers cpuinfo.max_freq,
++	 * because some drivers set it above the highest frequency in their
++	 * table. The drivers using this helper take it from the table alone,
++	 * so set it to the table's maximum for the new boost state: otherwise
++	 * the highest boost frequency stays the limit after boost is turned
++	 * off.
++	 */
++	cpufreq_for_each_valid_entry(pos, policy->freq_table) {
++		if (!state && (pos->flags & CPUFREQ_BOOST_FREQ))
++			continue;
++		max_freq = max(max_freq, pos->frequency);
++	}
++	policy->cpuinfo.max_freq = max_freq;
++
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(cpufreq_boost_set_sw);
+ 

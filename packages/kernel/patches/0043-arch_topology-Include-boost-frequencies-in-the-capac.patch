@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:59:01 +0000
+Subject: [PATCH] arch_topology: Include boost frequencies in the capacity
+ reference frequency
+
+The capacity reference frequency (capacity_freq_ref, arch_scale_freq_ref())
+is set once, when a CPU's cpufreq policy is created, from
+cpuinfo.max_freq. Boost is off then by default, so on a system with boost
+OPPs it is the highest non-boost frequency, and it stays that way after
+boost is turned on. With the reference below the boost frequencies:
+
+- schedutil never selects a boost frequency. get_next_freq() maps the
+  utilization, which sugov_effective_cpu_perf() caps at the CPU's
+  capacity, onto the reference frequency, so the highest frequency it
+  asks for is the reference itself: on an M1 Max, 3036 MHz for the
+  performance clusters with boost on, although 3132, 3168 and 3228 MHz
+  are allowed.
+- Frequency invariance scales a boost frequency to more than
+  SCHED_CAPACITY_SCALE (3228/3036 of it on that machine).
+- The Energy Model gives full capacity to the highest OPP, a boost OPP,
+  while the scheduler gives it to the highest non-boost one.
+
+Use the highest frequency in the policy's table, boost frequencies
+included, when it is above cpuinfo.max_freq. The reference then stays
+fixed and covers every frequency, as was suggested in the review of the
+RFC "cpufreq,base/arch_topology: Calculate cpu_capacity according to
+boost" (June 2025), which made the capacity follow the boost state
+instead (that would make PELT signals jump on every boost change).
+
+While boost is off, the policy's lower maximum shows as cpufreq pressure
+(cpufreq_update_pressure() already handles a limit below the reference),
+and the capacity of CPUs without boost frequencies is normalized against
+the higher reference. With boost off, utilization and capacities scale by
+the same factor, so schedutil picks the same frequencies as before; with
+boost on, it can now use them.
+
+arch_topology.capacity_ref_boost=0 on the command line restores the old
+reference, for comparisons.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/base/arch_topology.c | 37 +++++++++++++++++++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/base/arch_topology.c b/drivers/base/arch_topology.c
+index 8c5e47c..3931245 100644
+--- a/drivers/base/arch_topology.c
++++ b/drivers/base/arch_topology.c
+@@ -19,6 +19,7 @@
+ #include <linux/cpuset.h>
+ #include <linux/cpumask.h>
+ #include <linux/init.h>
++#include <linux/moduleparam.h>
+ #include <linux/rcupdate.h>
+ #include <linux/sched.h>
+ #include <linux/units.h>
+@@ -386,12 +387,45 @@ static cpumask_var_t cpus_to_visit;
+ static void parsing_done_workfn(struct work_struct *work);
+ static DECLARE_WORK(parsing_done_work, parsing_done_workfn);
+ 
++static bool capacity_ref_boost = true;
++module_param(capacity_ref_boost, bool, 0444);
++MODULE_PARM_DESC(capacity_ref_boost,
++		 "Include boost frequencies in the CPU capacity reference frequency (default: on)");
++
++/*
++ * The capacity reference frequency: the frequency at which a CPU has its
++ * full capacity. It is fixed once the CPU's capacity is set, so it has to
++ * be the highest frequency the CPU can run at, boost frequencies
++ * included. Taken from cpuinfo.max_freq, it is the highest non-boost
++ * frequency whenever boost is off when the policy is created (the
++ * default): schedutil then never asks for more than that frequency, even
++ * with boost on, because the utilization it scales by the reference
++ * cannot exceed the capacity; frequency invariance scales a boost
++ * frequency above SCHED_CAPACITY_SCALE; and the Energy Model, which puts
++ * full capacity at the highest OPP, disagrees with the scheduler. With the
++ * highest frequency as the reference, a policy limited to lower
++ * frequencies (boost off) shows as cpufreq pressure instead.
++ */
++static unsigned int capacity_ref_freq(struct cpufreq_policy *policy)
++{
++	struct cpufreq_frequency_table *pos;
++	unsigned int freq = policy->cpuinfo.max_freq;
++
++	if (capacity_ref_boost && policy->freq_table) {
++		cpufreq_for_each_valid_entry(pos, policy->freq_table)
++			freq = max(freq, pos->frequency);
++	}
++
++	return freq;
++}
++
+ static int
+ init_cpu_capacity_callback(struct notifier_block *nb,
+ 			   unsigned long val,
+ 			   void *data)
+ {
+ 	struct cpufreq_policy *policy = data;
++	unsigned int ref_freq;
+ 	int cpu;
+ 
+ 	if (val != CPUFREQ_CREATE_POLICY)
+@@ -403,8 +437,9 @@ init_cpu_capacity_callback(struct notifier_block *nb,
+ 
+ 	cpumask_andnot(cpus_to_visit, cpus_to_visit, policy->related_cpus);
+ 
++	ref_freq = capacity_ref_freq(policy);
+ 	for_each_cpu(cpu, policy->related_cpus) {
+-		per_cpu(capacity_freq_ref, cpu) = policy->cpuinfo.max_freq;
++		per_cpu(capacity_freq_ref, cpu) = ref_freq;
+ 		freq_inv_set_max_ratio(cpu,
+ 				       per_cpu(capacity_freq_ref, cpu) * HZ_PER_KHZ);
+ 	}

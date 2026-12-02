@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:57:52 +0000
+Subject: [PATCH] cpuidle: apple: Make the power-down state's timing tunable
+
+The power-down state ("CPU PD", deep WFI) has a fixed target residency of
+10 ms and an exit latency of 10 us. The idle statistics of an always-on
+M1 Max Mac Studio over 13 days suggest 10 ms is too long for the
+efficiency cores: they spent 70% of their idle time in plain WFI, at
+about 1,400 wakeups per second and an average WFI stay of about 470 us,
+and 87% of their power-down entries were shorter than the 10 ms target
+(average 3.8 ms). The performance cores spent 6-8% of their idle time in
+WFI.
+
+Add two parameters, pd_residency_us and pd_exit_latency_us, so the
+values can be compared on hardware without rebuilding the kernel. They
+are boot parameters (cpuidle_apple.pd_residency_us=...) and can be
+written at run time in /sys/module/cpuidle_apple/parameters/. A run-time
+change does what a governor switch does: cpuidle is paused, the devices
+are disabled, the state's timing is changed, and the devices are enabled
+again before cpuidle resumes, so no CPU is in the governor or reading the
+state while it changes, and the governors restart their per-CPU
+statistics from the new values. The usage counters in sysfs are kept.
+
+Lower the default target residency to 1 ms. On an M1 Max laptop
+(t6001, on AC, menu governor), interleaved against 10 ms over four
+rounds, 1 ms used:
+  - 0.13 W less at desktop idle (4.32 -> 4.18 W), 0.12 W less with one
+    thread waking every 2 ms, and 4.4 W instead of 7.8 W with a 5 ms
+    timer on every CPU, where 10 ms kept every core out of power-down;
+  - for timer wakeups 13 us more at the median (9 -> 22 us) and 60 us
+    more at p99 (19 -> 79 us), maximum 120 us.
+3 ms lost the saving under the 2 ms load; 0.5 ms was equal to 1 ms
+within the noise. pd_residency_us=10000 restores the old value. The exit
+latency stays 10 us.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/cpuidle/cpuidle-apple.c | 131 +++++++++++++++++++++++++++++++-
+ 1 file changed, 128 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/cpuidle/cpuidle-apple.c b/drivers/cpuidle/cpuidle-apple.c
+index 3d2b804..149ad0d 100644
+--- a/drivers/cpuidle/cpuidle-apple.c
++++ b/drivers/cpuidle/cpuidle-apple.c
+@@ -5,9 +5,13 @@
+  * CPU idle support for Apple SoCs
+  */
+ 
++#define pr_fmt(fmt) "cpuidle-apple: " fmt
++
+ #include <linux/init.h>
+ #include <linux/cpuidle.h>
+ #include <linux/cpu_pm.h>
++#include <linux/cpumask.h>
++#include <linux/moduleparam.h>
+ #include <linux/platform_device.h>
+ #include <linux/of.h>
+ #include <asm/cpuidle.h>
+@@ -18,6 +22,22 @@ enum idle_state {
+ 	STATE_COUNT
+ };
+ 
++/*
++ * Default timing of the power-down state, in microseconds. Both can be set
++ * with cpuidle_apple.pd_residency_us= and cpuidle_apple.pd_exit_latency_us=
++ * on the command line, and changed at run time through
++ * /sys/module/cpuidle_apple/parameters/.
++ *
++ * The residency was 10000 us before. 1000 us saved power on an M1 Max at
++ * idle, under light periodic load and with per-CPU timers, for about 13 us
++ * more median wakeup latency; pd_residency_us=10000 restores the old value.
++ */
++#define APPLE_PD_RESIDENCY_US		1000
++#define APPLE_PD_EXIT_LATENCY_US	10
++/* WFI's exit latency and target residency are 1 us; stay above them. */
++#define APPLE_PD_US_MIN			2
++#define APPLE_PD_US_MAX			1000000
++
+ asm(
+ 	".pushsection .cpuidle.text, \"ax\"\n"
+ 	".type apple_cpu_deep_wfi, @function\n"
+@@ -110,8 +130,8 @@ static struct cpuidle_driver apple_idle_driver = {
+ 		[STATE_PWRDOWN] = {
+ 			.enter			= apple_enter_idle,
+ 			.enter_s2idle		= apple_enter_idle,
+-			.exit_latency		= 10,
+-			.target_residency	= 10000,
++			.exit_latency		= APPLE_PD_EXIT_LATENCY_US,
++			.target_residency	= APPLE_PD_RESIDENCY_US,
+ 			.power_usage            = 0,
+ 			.name			= "CPU PD",
+ 			.desc			= "CPU/cluster powered down",
+@@ -122,9 +142,114 @@ static struct cpuidle_driver apple_idle_driver = {
+ 	.state_count = STATE_COUNT,
+ };
+ 
++static unsigned int pd_residency_us = APPLE_PD_RESIDENCY_US;
++static unsigned int pd_exit_latency_us = APPLE_PD_EXIT_LATENCY_US;
++
++/* Both protected by the kernel parameter lock. */
++static bool apple_idle_registered;
++static struct cpumask apple_idle_enabled_cpus;
++
++static void apple_idle_set_pd_timing(void)
++{
++	struct cpuidle_state *s = &apple_idle_driver.states[STATE_PWRDOWN];
++
++	WRITE_ONCE(s->target_residency, pd_residency_us);
++	WRITE_ONCE(s->target_residency_ns, (s64)pd_residency_us * NSEC_PER_USEC);
++	WRITE_ONCE(s->exit_latency, pd_exit_latency_us);
++	WRITE_ONCE(s->exit_latency_ns, (s64)pd_exit_latency_us * NSEC_PER_USEC);
++}
++
++/*
++ * Change the power-down state's timing on the registered driver. The
++ * governors read these fields from the idle loop without a lock, the
++ * scheduler reads the exit latency under RCU, and ladder derives per-device
++ * thresholds from them when a device is enabled. So do what a governor
++ * switch does: stop cpuidle (the CPUs use the default idle routine
++ * meanwhile), disable the devices, change the state, then enable the
++ * devices again, which also restarts the governor's statistics, and
++ * resume cpuidle.
++ */
++static int apple_idle_update_pd_timing(void)
++{
++	struct cpuidle_device *dev;
++	int cpu, err, ret = 0;
++
++	cpuidle_pause_and_lock();
++
++	cpumask_clear(&apple_idle_enabled_cpus);
++	for_each_cpu(cpu, apple_idle_driver.cpumask) {
++		dev = per_cpu(cpuidle_devices, cpu);
++		if (dev && dev->enabled) {
++			cpuidle_disable_device(dev);
++			cpumask_set_cpu(cpu, &apple_idle_enabled_cpus);
++		}
++	}
++
++	apple_idle_set_pd_timing();
++
++	for_each_cpu(cpu, &apple_idle_enabled_cpus) {
++		err = cpuidle_enable_device(per_cpu(cpuidle_devices, cpu));
++		if (err) {
++			pr_err("CPU%d: cannot enable cpuidle again: %d\n", cpu, err);
++			if (!ret)
++				ret = err;
++		}
++	}
++
++	cpuidle_resume_and_unlock();
++
++	return ret;
++}
++
++static int apple_idle_pd_param_set(const char *val, const struct kernel_param *kp)
++{
++	unsigned int *param = kp->arg;
++	unsigned int us;
++	int ret;
++
++	ret = kstrtouint(val, 0, &us);
++	if (ret)
++		return ret;
++	if (us < APPLE_PD_US_MIN || us > APPLE_PD_US_MAX)
++		return -EINVAL;
++
++	*param = us;
++	if (!apple_idle_registered)
++		return 0;
++
++	return apple_idle_update_pd_timing();
++}
++
++static const struct kernel_param_ops apple_idle_pd_param_ops = {
++	.set = apple_idle_pd_param_set,
++	.get = param_get_uint,
++};
++
++module_param_cb(pd_residency_us, &apple_idle_pd_param_ops, &pd_residency_us, 0644);
++MODULE_PARM_DESC(pd_residency_us,
++		 "Target residency of the power-down state in us (default 1000)");
++module_param_cb(pd_exit_latency_us, &apple_idle_pd_param_ops, &pd_exit_latency_us, 0644);
++MODULE_PARM_DESC(pd_exit_latency_us,
++		 "Exit latency of the power-down state in us (default 10)");
++
+ static int apple_cpuidle_probe(struct platform_device *pdev)
+ {
+-	return cpuidle_register(&apple_idle_driver, NULL);
++	int ret = -EBUSY;
++
++	kernel_param_lock(THIS_MODULE);
++	if (!apple_idle_registered) {
++		apple_idle_set_pd_timing();
++		ret = cpuidle_register(&apple_idle_driver, NULL);
++		apple_idle_registered = !ret;
++	}
++	kernel_param_unlock(THIS_MODULE);
++
++	if (!ret && (pd_residency_us != APPLE_PD_RESIDENCY_US ||
++		     pd_exit_latency_us != APPLE_PD_EXIT_LATENCY_US))
++		pr_info("power-down state: target residency %u us, exit latency %u us\n",
++			pd_residency_us, pd_exit_latency_us);
++
++	return ret;
+ }
+ 
+ static struct platform_driver apple_cpuidle_driver = {

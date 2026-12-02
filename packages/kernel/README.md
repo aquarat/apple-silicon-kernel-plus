@@ -264,6 +264,31 @@ running.
   [docs/btrfs-fsverity-partial-folio.md](../../docs/btrfs-fsverity-partial-folio.md).
   Drop it when the pinned tree has the fix.
 
+### CPU idle and frequency, patches 0041-0043
+
+Switches for power A/B tests, and two boost fixes; how to use them:
+[docs/cpu-power-ab.md](../../docs/cpu-power-ab.md).
+
+- 0041: `cpuidle-apple`'s power-down state ("CPU PD") takes its target
+  residency and exit latency from `cpuidle_apple.pd_residency_us`
+  (default 1000; the driver had 10000) and
+  `cpuidle_apple.pd_exit_latency_us` (default 10), on the command line or
+  written at run time in `/sys/module/cpuidle_apple/parameters/`. The
+  lower residency saved power at idle, under light load and with
+  per-CPU timers on an M1 Max, for tens of microseconds of wakeup latency;
+  `pd_residency_us=10000` restores the old value.
+  [docs/cpuidle-apple-pd-residency.md](../../docs/cpuidle-apple-pd-residency.md).
+- 0042: writing `boost=0` after `boost=1` left `cpuinfo_max_freq` and
+  `scaling_max_freq` at the highest boost frequency (3228000 instead of
+  3036000 on t600x): `cpufreq_boost_set_sw()` now sets the table's maximum
+  for the new boost state.
+- 0043: the scheduler's capacity reference frequency includes the boost
+  frequencies, so schedutil can choose them with boost on (before, it
+  never asked for more than the non-boost maximum). With boost off, the
+  lower limit shows as cpufreq pressure; `arch_topology.capacity_ref_boost=0`
+  restores the old reference. Boost stays off by default.
+  [docs/cpufreq-boost-limits.md](../../docs/cpufreq-boost-limits.md).
+
 ## Thunderbolt in this kernel
 
 - `thunderbolt_apple` (the Apple host router driver, `USB4_APPLE_SOC=m`)
@@ -320,6 +345,22 @@ How new 7.2 symbols get their values, deterministically:
 reset driver as modules; `USB4_DEBUGFS_WRITE` and `USB4_DMA_TEST` (on in
 the lab kernel) off. `USB4_CONFIGFS` follows `USB4` (`def_tristate`), so it
 is `y`, as in the lab kernel.
+
+For CPU power A/B tests without rebuilding
+([docs/cpu-power-ab.md](../../docs/cpu-power-ab.md)), with defaults that
+behave as before:
+
+- `CPU_IDLE_GOV_TEO=y`: the TEO cpuidle governor, built in beside menu.
+  Menu has the higher rating and stays the default; `cpuidle.governor=teo`
+  or `/sys/devices/system/cpu/cpuidle/current_governor` selects TEO.
+  `CPU_IDLE_GOV_MENU=y` is set explicitly, because `CPU_IDLE` selects menu
+  only while TEO is off.
+- `RCU_LAZY=y` with `RCU_LAZY_DEFAULT_OFF=y`: lazy RCU callbacks, off unless
+  `rcutree.enable_rcu_lazy=1` is on the command line. They only apply to
+  CPUs whose callbacks are offloaded (`rcu_nocbs=`; Fedora's
+  `RCU_NOCB_CPU=y` is already set).
+- `workqueue.power_efficient=1` needs no config change (Fedora leaves
+  `WQ_POWER_EFFICIENT_DEFAULT` off; the parameter turns it on).
 
 Values that differ from the lab kernel (the 7.1.13 config plus
 `olddefconfig` on the same tree) come from Fedora's 7.2 choices, e.g.

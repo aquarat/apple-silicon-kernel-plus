@@ -55,6 +55,9 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0036-pmdomain-apple-pmp-report-Report-a-block-only-while-.patch` | PMP: report a block while its driver is bound | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0037-arm64-dts-apple-t600x-Report-the-GPU-to-the-PMP-whil.patch` | PMP: report the GPU (t6000/t6001) | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` | btrfs: fs-verity verifies only the range read (mainline backport) | [btrfs-fsverity-partial-folio.md](btrfs-fsverity-partial-folio.md) |
+| `0041-cpuidle-apple-Make-the-power-down-state-s-timing-tun.patch` | cpuidle-apple: power-down residency and exit latency as parameters | [cpuidle-apple-pd-residency.md](cpuidle-apple-pd-residency.md) (A/B: [cpu-power-ab.md](cpu-power-ab.md)) |
+| `0042-cpufreq-Lower-cpuinfo.max_freq-again-when-software-b.patch` | cpufreq: boost=0 after boost=1 restores the non-boost limit | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
+| `0043-arch_topology-Include-boost-frequencies-in-the-capac.patch` | arch_topology: boost frequencies in the capacity reference (schedutil can use boost) | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)
@@ -91,6 +94,7 @@ packaging, explained in the package READMEs and in LICENSING.md.
 | [kvm-macos-guests.md](kvm-macos-guests.md) | using the KVM patches for macOS guests: switches and checks |
 | [kvm-pauth-provenance.md](kvm-pauth-provenance.md) | how kernel patch 0001 was written (clean-room process, sources, incidents, tests) |
 | [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md) | the move from 7.3.1 `plus4` to 7.3.4 `plus5`: pins, release ordering, patch and config changes, tests (M1 Max and M1 Pro) |
+| [cpu-power-ab.md](cpu-power-ab.md) | the CPU idle and frequency power switches (0041-0043 and config) and how to A/B them: parameters, what to measure, baseline idle statistics, results on an M1 Max |
 | [benchmarks.md](benchmarks.md) | measured results of the patches and packages, as charts and tables, each citing the document it comes from; charts drawn by `scripts/bench-charts.py` from [data/benchmarks.json](data/benchmarks.json) into `img/` |
 | [kernel-release-naming.md](kernel-release-naming.md) | the kernel's version-release scheme, its history and how it sorts against `@asahi`'s kernels |
 | [consolidation-plan.md](consolidation-plan.md) | inventory of kernel-side work and what is carried, decided 2026-11-17 |
