@@ -8,7 +8,7 @@ Filters = [
     'devel-file-in-non-devel-package /usr/src/',
     'only-non-binary-in-usr-lib',
     # Sources made by scripts/make-srpm.sh have no download URL.
-    'invalid-url Source[0-9]+: (apple-av[de]|apple-pmp-enable|apple-msr|reims-vgpu|qemu-reims-vgpu|qemu-vmapple)',
+    'invalid-url Source[0-9]+: (apple-av[de]|apple-ane|apple-pmp-enable|apple-msr|reims-vgpu|qemu-reims-vgpu|qemu-vmapple)',
     # dkms-apple-msr ships its patch series as documentation of src/; 0004 and
     # 0010 carry the generated filter and transfer-function tables.
     'dkms-apple-msr\..*package-with-huge-docs',

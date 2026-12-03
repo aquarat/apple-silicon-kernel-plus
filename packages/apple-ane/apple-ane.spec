@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.1
+Version:        0.5.14.2
 Release:        1%{?dist}
-Summary:        Experimental M1 Max Neural Engine module sources
+Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
 Source0:        %{name}-%{version}.tar.xz
 BuildArch:      noarch
 Requires:       dkms
+Requires:       make
+Requires:       gcc
+Recommends:     kernel-16k-devel
 
 %description
-Source-only lab package for the first Neural Engine on M1 Max. Build for
-an explicit test kernel with DKMS. Installation does not register, build
+Source-only package for the first Neural Engine on M1 Max. Build for
+an explicit kernel with DKMS. Installation does not register, build
 or load a module or change any boot files.
 
 %prep
@@ -22,7 +25,7 @@ or load a module or change any boot files.
 # The module is built against the operator-selected kernel.
 
 %install
-src=%{buildroot}%{_usrsrc}/apple-ane-lab-%{version}
+src=%{buildroot}%{_usrsrc}/apple-ane-%{version}
 install -d "$src"
 cp -a driver/. "$src/"
 chmod -R u=rwX,go=rX "$src"
@@ -31,9 +34,12 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 
 %files
 %doc README.md
-%license LICENSE LICENSE.omarchy-ane
-%{_usrsrc}/apple-ane-lab-%{version}
+%license LICENSE LICENSE.omarchy-ane LICENSING.md
+%{_usrsrc}/apple-ane-%{version}
 
 %changelog
+* Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.2-1
+- Use scoped T6001 DARTs and reserve the observed SID 15 read target.
+
 * Wed Dec 02 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.1-1
 - Stage an opt-in H13 lab module for 16K Asahi 7.3.4 kernels.

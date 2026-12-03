@@ -54,9 +54,7 @@ MODULE_PARM_DESC(autosuspend_ms,
 #define CMD_BUF_BDX 0
 #define KRN_BUF_BDX 1
 
-static bool lab_scratch;
-module_param(lab_scratch, bool, 0400);
-MODULE_PARM_DESC(lab_scratch, "Map a private 16 KiB diagnostic page at the observed H13 SID15 IOVA");
+#define H13_READ_TARGET_IOVA 0x7f100000ULL
 
 struct ane_bo {
 	struct drm_gem_object base;
@@ -803,46 +801,6 @@ static void ane_detach_genpd(struct ane_device *ane)
 	}
 }
 
-/* The page is owned by this driver and reserved in the same allocator as
- * user BOs. Expose only this page, and only to a privileged, idle client. */
-static ssize_t lab_page_read(struct file *file, struct kobject *kobj,
-			     const struct bin_attribute *attr, char *buf,
-			     loff_t pos, size_t count)
-{
-	struct ane_device *ane = dev_get_drvdata(kobj_to_dev(kobj));
-	ssize_t ret = -EBUSY;
-
-	mutex_lock(&ane->engine_lock);
-	if (!atomic_read(&ane->client_open) && !atomic_read(&ane->wedged)) {
-		dma_rmb();
-		ret = memory_read_from_buffer(buf, count, &pos,
-					      page_address(ane->scratch_page), PAGE_SIZE);
-	}
-	mutex_unlock(&ane->engine_lock);
-	return ret;
-}
-
-static ssize_t lab_page_write(struct file *file, struct kobject *kobj,
-			      const struct bin_attribute *attr, char *buf,
-			      loff_t pos, size_t count)
-{
-	struct ane_device *ane = dev_get_drvdata(kobj_to_dev(kobj));
-	ssize_t ret = -EBUSY;
-
-	if (pos || count != PAGE_SIZE || (buf[0] != 0 && (u8)buf[0] != 0xa5) ||
-	    memchr_inv(buf, buf[0], count))
-		return -EINVAL;
-	mutex_lock(&ane->engine_lock);
-	if (!atomic_read(&ane->client_open) && !atomic_read(&ane->wedged)) {
-		memset(page_address(ane->scratch_page), buf[0], count);
-		dma_wmb();
-		ret = count;
-	}
-	mutex_unlock(&ane->engine_lock);
-	return ret;
-}
-static const BIN_ATTR_ADMIN_RW(lab_page, SZ_16K);
-
 static void ane_scratch_unmap(struct ane_device *ane)
 {
 	if (!ane->scratch_page)
@@ -861,12 +819,10 @@ static int ane_scratch_init(struct ane_device *ane)
 	struct page *page;
 	int ret;
 
-	if (!lab_scratch)
-		return 0;
-	if (of_count_phandle_with_args(ane->dev->of_node, "iommus", "#iommu-cells") != 4 ||
-	    !of_machine_is_compatible("apple,j314c"))
-		return -EINVAL;
-	node->start = 0x7f100000;
+	/* SID 15 reads this address even for a single H13 command. Its
+	 * contents and transfer width are undocumented. Keep the tested RW
+	 * attributes; neither expose this page nor overlap an application BO. */
+	node->start = H13_READ_TARGET_IOVA;
 	node->size = PAGE_SIZE;
 	ret = drm_mm_reserve_node(&ane->mm, node);
 	if (ret)
@@ -883,10 +839,7 @@ static int ane_scratch_init(struct ane_device *ane)
 		goto release_node;
 	}
 	ane->scratch_page = page;
-	ret = sysfs_create_bin_file(&ane->dev->kobj, &bin_attr_lab_page);
-	if (ret)
-		ane_scratch_unmap(ane);
-	return ret;
+	return 0;
 
 release_node:
 	drm_mm_remove_node(node);
@@ -945,20 +898,25 @@ static int ane_validate_darts(struct device_node *np)
 {
 	int count = of_count_phandle_with_args(np, "iommus", "#iommu-cells");
 
-	if (count != 3 && count != 4)
+	if (count != 4)
 		return -EINVAL;
 	for (int i = 0; i < count; i++) {
 		u64 base = 0x285800000ULL + (i == 3 ? 1 : i) * 0x10000;
 		unsigned int sid = i == 3 ? 15 : 0;
 		struct of_phandle_args provider;
 		struct resource reg;
+		u32 mask;
 		int err;
 
 		err = of_parse_phandle_with_args(np, "iommus", "#iommu-cells", i, &provider);
 		if (err)
 			return err;
 		err = of_address_to_resource(provider.np, 0, &reg);
+		if (!err)
+			err = of_property_read_u32(provider.np, "apple,owned-stream-mask", &mask);
 		if (!err && (!of_device_is_compatible(provider.np, "apple,t6001-ane-dart") ||
+			     of_property_count_strings(provider.np, "compatible") != 1 ||
+			     mask != (base == 0x285810000ULL ? BIT(0) | BIT(15) : BIT(0)) ||
 			     !of_device_is_available(provider.np) || provider.args_count != 1 ||
 			     provider.args[0] != sid || reg.start != base ||
 			     resource_size(&reg) != SZ_16K))
@@ -1103,10 +1061,7 @@ static int ane_platform_probe(struct platform_device *pdev)
 	/* Publish only after all state visible to SUBMIT is initialized. */
 	err = drm_dev_register(drm, 0);
 	if (err < 0) {
-		if (ane->scratch_page) {
-			sysfs_remove_bin_file(&dev->kobj, &bin_attr_lab_page);
-			ane_scratch_unmap(ane);
-		}
+		ane_scratch_unmap(ane);
 		goto free_stats;
 	}
 
@@ -1138,8 +1093,6 @@ static void ane_platform_remove(struct platform_device *pdev)
 	 * DART TLBs, and no autosuspend may race the genpd detach. */
 	pm_runtime_get_sync(ane->dev);
 
-	if (ane->scratch_page)
-		sysfs_remove_bin_file(&ane->dev->kobj, &bin_attr_lab_page);
 	mutex_lock(&ane->engine_lock);
 	ane->removed = true;
 	drm_dev_unplug(&ane->drm);
@@ -1199,14 +1152,27 @@ static struct platform_driver ane_platform_driver = {
 	},
 };
 
-static bool lab_enable;
-module_param(lab_enable, bool, 0400);
-MODULE_PARM_DESC(lab_enable, "Register the experimental T6001 driver (default false)");
+static bool enable;
+module_param(enable, bool, 0400);
+MODULE_PARM_DESC(enable, "Enable the T6001 ANE on a supported device tree (default false)");
 
 static int __init ane_init(void)
 {
-	if (!lab_enable)
+	struct device_node *np;
+	int err;
+
+	if (!enable || !of_machine_is_compatible("apple,t6001") || PAGE_SIZE != SZ_16K)
 		return -ENODEV;
+	np = of_find_matching_node(NULL, ane_of_match);
+	if (!np)
+		return -ENODEV;
+	err = of_device_is_available(np) ? ane_validate_darts(np) : -ENODEV;
+	of_node_put(np);
+	if (err)
+		return err;
+	err = request_module("apple-dart-ane");
+	if (err)
+		return err < 0 ? err : -ENODEV;
 	return platform_driver_register(&ane_platform_driver);
 }
 module_init(ane_init);

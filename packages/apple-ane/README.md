@@ -1,29 +1,29 @@
-# M1 Max ANE lab module
+# apple-ane: M1 Max H13 accelerator (DKMS sources)
 
-The directory `driver/` is a standalone kbuild tree. It needs 16K Asahi
-7.3.4 headers, DRM accel, apple-dart, regmap/syscon and genpd. See
-[the port and its limits](../../docs/apple-ane-lab.md) and
-[the device-tree contract](../../docs/ane-device-tree.md).
+This is an explicit-load driver for a trusted, privileged client on a
+16 KiB-page T6001 kernel. The board enabled in the base DT is J314c.
+Installing this package does not change a boot image, register a DKMS
+module, load a driver, or add a service. No firmware or models are included.
 
-Build in the package tools container, outside the checkout:
-
-```sh
-cp -a driver "$work/ane"
-make -C "$work/ane" KDIR="$kernel_devel"
-modinfo "$work/ane/ane.ko"
-```
-
-For an SRPM and source-only binary RPM, from the repository root:
+Build the source and binary RPM using `scripts/make-srpm.sh apple-ane OUT`
+and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
+RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-scripts/make-srpm.sh apple-ane "$out"
-rpmbuild --rebuild "$out"/apple-ane-0*.src.rpm
+sudo dkms add apple-ane/0.5.14.2
+sudo dkms install apple-ane/0.5.14.2 -k "$(uname -r)"
+sudo modprobe apple-ane enable=1
 ```
 
-The RPM has no scriptlets. Its DKMS source name/version is
-`apple-ane-lab/0.5.14.1`; build and install manually for the selected
-lab kernel only. Remove that DKMS entry before removing the package.
-There is no modalias or automatic module registration: even with the
-right enabled DT, `ane.ko` requires explicit `lab_enable=1`. Raw jobs
-require `CAP_SYS_RAWIO` and a trusted client. No firmware, overlay,
-model, or boot hook is installed.
+The kernel must contain patches 0070–0072, `CONFIG_APPLE_DART_ANE=m`,
+and have received the matching DT **from the bootloader**. The module
+rejects an absent or incompatible tree. Do not substitute generic DART
+compatibles. Once enabled, the provider stays resident until the next
+boot and does not support system sleep. Use a separate test boot.
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.2 --all`
+before removing the RPM. Run that on a boot where ANE is not in use.
+
+See [the driver and qualification notes](../../docs/apple-ane.md) in the
+source repository. Source: Eileen Yoon's ANE driver via
+[omarchy-ane v0.5.14](https://github.com/joshuaswarren/omarchy-ane/tree/7a8963096b49409a6a38c7df3358bccd457ab368/ane);
+the MIT notice and individual SPDX licences are retained.

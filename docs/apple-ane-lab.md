@@ -1,4 +1,6 @@
-# M1 Max Neural Engine: a lab-only H13 module
+# M1 Max Neural Engine: historical H13 lab qualification
+
+For the current package, see [apple-ane.md](apple-ane.md).
 
 This is a C port of the H13 `ane.ko` from
 [omarchy-ane v0.5.14](https://github.com/joshuaswarren/omarchy-ane/tree/7a8963096b49409a6a38c7df3358bccd457ab368/ane),
@@ -16,7 +18,7 @@ patch disables the new consumer, DARTs and SET domains.
 In the initial shared-table test, middle-bank SID 15 shared the ANE paging root.
 All six jobs produced exact results, but each generated one acknowledged
 `NO PMD FOR IOVA` fault at `0x7f100000`. See the
-[three lab patches and measured results](../packages/apple-ane/lab/README.md).
+[current packaging and qualification status](apple-ane.md).
 
 With a private RW page at the fault address, two six-job suites passed
 with zero changed scratch bytes and zero fault IRQs. In the matched
@@ -37,8 +39,7 @@ window needed the verified 7.3.4 size to bring the SET domains up. The ANE
 returned six exact, fully padded fp16 multiply/add results with six
 successful timestamped device completions. The middle DART reported a
 SID 15 no-TTBR fault; the qualification stopped before sustained tests.
-The experimental patches are under
-`packages/apple-ane/lab/`, outside the release kernel series.
+Those experiments used a private boot tree; the package uses the base DTB.
 
 ## Ownership and execution
 
