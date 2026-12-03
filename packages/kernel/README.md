@@ -370,9 +370,9 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   Apple's device trees for t6001 and t6002 say). With the wrong numbers no
   MSR job ever completes. Like every device-tree change here it takes
   effect only where m1n1's stage 2 is rebuilt from this kernel's trees.
-  The MSR driver does not work yet for other reasons
-  ([docs/apple-msr.md](../../docs/apple-msr.md)); `BUILDID` is not bumped
-  for this patch alone.
+  The MSR driver still does not work on t600x for other reasons, and the
+  `apple-msr` package does not bind there by default
+  ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
 
 ## Thunderbolt in this kernel
 
