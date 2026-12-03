@@ -22,7 +22,7 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.4 `plus8`; what the rebase from 7.3.1
+The current patch set is that of 7.3.4 `plus9`; what the rebase from 7.3.1
 changed (pins, release ordering, the dropped 0003, configs, tests) is in
 [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md).
 
