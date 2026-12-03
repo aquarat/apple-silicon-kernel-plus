@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [apple-avd, apple-ave, apple-silicon-thunderbolt, mesa-honeykrisp-plus, mesa-coopmat, qemu-vmapple, reims-vgpu-backend, apple-pmp-enable, apple-msr]
+        package: [apple-avd, apple-ave, apple-silicon-thunderbolt, mesa-honeykrisp-plus, mesa-coopmat, qemu-vmapple, reims-vgpu-backend, apple-pmp-enable, apple-msr, apple-ane]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tools

@@ -16,6 +16,7 @@ Our scripts carry `SPDX-License-Identifier: GPL-2.0-only` headers.
 | apple-avd | `GPL-2.0-only AND MIT AND BSD-2-Clause` | see below |
 | apple-ave | `GPL-2.0-only` | all source files carry `GPL-2.0-only` |
 | apple-msr | `GPL-2.0-only` | the Asahi tree's MSR driver with this project's patches and generated filter tables; see below |
+| apple-ane | `GPL-2.0-only AND MIT` | H13 DKMS source; [provenance](#apple-ane) |
 | mesa-honeykrisp-plus | `MIT` | the Asahi Vulkan driver part of Mesa is MIT |
 | qemu-vmapple | `GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.1-or-later AND MIT AND BSD-2-Clause AND BSD-3-Clause` | QEMU only; see below |
 | reims-vgpu-backend | `LGPL-3.0-or-later AND GPL-2.0-or-later AND Apache-2.0 AND` the other crate licences | Reims, metal2vulkan and Rust crates; see below |
@@ -85,6 +86,18 @@ black-box measurement on Linux. The test kit (`tests/pmp-memdemand/`) is
 `0080` (the t600x MSR interrupt numbers) is this project's work, under
 the device tree's licence (`GPL-2.0+ OR MIT`); the numbers are facts of
 the hardware, as Apple's device trees for t6001 and t6002 state them.
+
+## apple-ane
+
+The H13 module derives from [Eileen Yoon's Linux ANE driver](https://github.com/eiln/ane)
+via [omarchy-ane v0.5.14](https://github.com/joshuaswarren/omarchy-ane/tree/7a8963096b49409a6a38c7df3358bccd457ab368).
+Its [MIT licence](packages/apple-ane/driver/LICENSE) permits modification
+and redistribution with the copyright and permission notice retained and
+is compatible with GPLv2. Keep the individual files' SPDX notices; the
+project's additions and packaging do not relicense the upstream files.
+The binary RPM installs both licences. No Apple firmware, ADT, executable
+model or compiler is included. The DT/driver interface facts and the
+measured IOVA are described in [apple-ane.md](docs/apple-ane.md).
 
 ## apple-msr
 

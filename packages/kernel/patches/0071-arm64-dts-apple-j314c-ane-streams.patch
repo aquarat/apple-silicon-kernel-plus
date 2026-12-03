@@ -1,0 +1,95 @@
+From 579eeecb92d0c5a7f33dae6b1b066feb4443f209 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:08:02 +0000
+Subject: [PATCH] arm64: dts: apple: describe the J314c ANE stream assignments
+
+Use a dedicated compatible without a generic fallback. References to the existing CPU power-domain label emit its phandle in the base DTB.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ .../devicetree/bindings/iommu/apple,dart.yaml | 20 ++++++++++++
+ arch/arm64/boot/dts/apple/t6001-j314c.dts     | 32 +++++++++++++++++++
+ 2 files changed, 52 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/iommu/apple,dart.yaml b/Documentation/devicetree/bindings/iommu/apple,dart.yaml
+index bbc585d..53b2ca1 100644
+--- a/Documentation/devicetree/bindings/iommu/apple,dart.yaml
++++ b/Documentation/devicetree/bindings/iommu/apple,dart.yaml
+@@ -28,6 +28,7 @@ properties:
+           - apple,t8103-usb4-dart
+           - apple,t8110-dart
+           - apple,t6000-dart
++          - apple,t6001-ane-dart
+       - items:
+           - enum:
+               - apple,t6020-dart
+@@ -58,6 +59,25 @@ properties:
+   power-domains:
+     maxItems: 1
+ 
++  apple,owned-stream-mask:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: |
++      Bit n denotes a stream assigned to the ANE master on this bank.
++      Other streams must retain their configuration, including on reset.
++    enum: [1, 32769]
++
++allOf:
++  - if:
++      properties:
++        compatible:
++          const: apple,t6001-ane-dart
++    then:
++      required:
++        - apple,owned-stream-mask
++    else:
++      properties:
++        apple,owned-stream-mask: false
++
+ required:
+   - compatible
+   - reg
+diff --git a/arch/arm64/boot/dts/apple/t6001-j314c.dts b/arch/arm64/boot/dts/apple/t6001-j314c.dts
+index 565fe2d..29ffe5f 100644
+--- a/arch/arm64/boot/dts/apple/t6001-j314c.dts
++++ b/arch/arm64/boot/dts/apple/t6001-j314c.dts
+@@ -43,3 +43,35 @@ &sound {
+ };
+ 
+ #include "t600x-j314-j316-apciec.dtsi"
++
++/* Only these streams belong to the ANE paging domain. No generic DART
++ * fallback: older apple-dart drivers reset every stream on probe. */
++&ane_dart0 {
++	compatible = "apple,t6001-ane-dart";
++	apple,owned-stream-mask = <0x0001>;
++	status = "okay";
++};
++
++&ane_dart1 {
++	compatible = "apple,t6001-ane-dart";
++	apple,owned-stream-mask = <0x8001>;
++	status = "okay";
++};
++
++&ane_dart2 {
++	compatible = "apple,t6001-ane-dart";
++	apple,owned-stream-mask = <0x0001>;
++	status = "okay";
++};
++
++&ane {
++	iommus = <&ane_dart0 0>, <&ane_dart1 0>, <&ane_dart2 0>, <&ane_dart1 15>;
++	status = "okay";
++};
++
++&ps_ane_set0 { status = "okay"; };
++&ps_ane_base { status = "okay"; };
++&ps_ane_set1 { status = "okay"; };
++&ps_ane_set2 { status = "okay"; };
++&ps_ane_set3 { status = "okay"; };
++&ps_ane_set4 { status = "okay"; };
+-- 
+2.56.0
+

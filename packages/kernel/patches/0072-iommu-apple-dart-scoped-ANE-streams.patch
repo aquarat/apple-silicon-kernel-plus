@@ -1,0 +1,417 @@
+From dc3fcecad21f3360a09f97f9c118690e248c1992 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:36:19 +0000
+Subject: [PATCH] iommu/apple-dart: admit and program only the T6001 ANE
+ streams
+
+Keep the three scoped providers behind a separate explicit-load module. Sample all table roots, lock and busy state and foreign routes before attach. Use direct shared page tables for the allowed SIDs, with ordinary acknowledged fault handling. Keep the provider resident; system sleep after opt-in is not qualified.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/iommu/Kconfig          |   7 ++
+ drivers/iommu/Makefile         |   1 +
+ drivers/iommu/apple-dart-ane.c |  31 ++++++
+ drivers/iommu/apple-dart.c     | 197 +++++++++++++++++++++++++++++++--
+ 4 files changed, 228 insertions(+), 8 deletions(-)
+ create mode 100644 drivers/iommu/apple-dart-ane.c
+
+diff --git a/drivers/iommu/Kconfig b/drivers/iommu/Kconfig
+index de85fba..7e0d018 100644
+--- a/drivers/iommu/Kconfig
++++ b/drivers/iommu/Kconfig
+@@ -315,6 +315,13 @@ config APPLE_DART
+ 
+ 	  Say Y here if you are using an Apple SoC.
+ 
++config APPLE_DART_ANE
++	tristate "Explicit-load Apple T6001 Neural Engine DART support"
++	depends on APPLE_DART && m
++	help
++	  Build a separate module for the three ANE translation units.
++	  Loading the normal DART driver does not claim these banks.
++
+ config S390_IOMMU
+ 	def_bool y if S390 && PCI
+ 	depends on S390 && PCI
+diff --git a/drivers/iommu/Makefile b/drivers/iommu/Makefile
+index 29a26d2..b79a739 100644
+--- a/drivers/iommu/Makefile
++++ b/drivers/iommu/Makefile
+@@ -36,6 +36,7 @@ obj-$(CONFIG_IOMMU_SVA) += iommu-sva.o
+ obj-$(CONFIG_IOMMU_IOPF) += io-pgfault.o
+ obj-$(CONFIG_SPRD_IOMMU) += sprd-iommu.o
+ obj-$(CONFIG_APPLE_DART) += apple-dart.o
++obj-$(CONFIG_APPLE_DART_ANE) += apple-dart-ane.o
+ obj-$(CONFIG_VSI_IOMMU) += vsi-iommu.o
+ obj-$(CONFIG_BCM2712_IOMMU) += bcm2712-iommu.o bcm2712-iommu-cache.o
+ obj-$(CONFIG_IOMMU_DEBUG_PAGEALLOC) += iommu-debug-pagealloc.o
+diff --git a/drivers/iommu/apple-dart-ane.c b/drivers/iommu/apple-dart-ane.c
+new file mode 100644
+index 0000000..5d10122
+--- /dev/null
++++ b/drivers/iommu/apple-dart-ane.c
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++extern struct platform_driver apple_ane_dart_driver;
++
++/* The consumer explicitly requests this module. Keep attached IOMMUs and
++ * their page-table ownership for the boot, independently of client unload.
++ * Do not publish an OF module alias or an unload path. */
++static int __init apple_ane_dart_init(void)
++{
++	struct device_node *np;
++
++	if (!of_machine_is_compatible("apple,t6001"))
++		return -ENODEV;
++	np = of_find_compatible_node(NULL, NULL, "apple,t6001-ane");
++	if (!np)
++		return -ENODEV;
++	if (!of_device_is_available(np)) {
++		of_node_put(np);
++		return -ENODEV;
++	}
++	of_node_put(np);
++	return platform_driver_register(&apple_ane_dart_driver);
++}
++module_init(apple_ane_dart_init);
++
++MODULE_IMPORT_NS("APPLE_DART_INTERNAL");
++MODULE_DESCRIPTION("Explicit-load T6001 ANE DART providers");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/iommu/apple-dart.c b/drivers/iommu/apple-dart.c
+index 399f8f8..fc151e2 100644
+--- a/drivers/iommu/apple-dart.c
++++ b/drivers/iommu/apple-dart.c
+@@ -236,6 +236,8 @@ struct apple_dart {
+ 	u32 supports_bypass : 1;
+ 	u32 four_level : 1;
+ 	u32 locked : 1;
++	u32 owned_streams;
++	bool streams_acquired;
+ 
+ 	dma_addr_t dma_min;
+ 	dma_addr_t dma_max;
+@@ -350,6 +352,11 @@ apple_dart_hw_enable_translation(struct apple_dart_stream_map *stream_map, int l
+ 	WARN_ON(levels != 3 && levels != 4);
+ 	WARN_ON(levels == 4 && !dart->four_level);
+ 
++	if (dart->owned_streams) {
++		for_each_set_bit(sid, stream_map->sidmap, dart->num_streams)
++			writel(tcr, dart->regs + DART_TCR(dart, sid));
++		return;
++	}
+ 	/* Search for first enabled sid and enable translation. */
+ 	sid = find_first_bit(stream_map->sidmap, dart->num_streams);
+ 	if (sid >= dart->num_streams)
+@@ -391,6 +398,14 @@ static void apple_dart_hw_set_ttbr(struct apple_dart_stream_map *stream_map,
+ 	int sid;
+ 
+ 	WARN_ON(paddr & ((1 << dart->hw->ttbr_shift) - 1));
++	if (dart->owned_streams) {
++		u32 entry = dart->hw->ttbr_valid |
++			(paddr >> dart->hw->ttbr_shift) << dart->hw->ttbr_addr_field_shift;
++
++		for_each_set_bit(sid, stream_map->sidmap, dart->num_streams)
++			writel(entry, dart->regs + DART_TTBR(dart, sid, idx));
++		return;
++	}
+ 	/* Search for the first used stream and set its TTBR. All other sids
+ 	 * of this DART are handled via the remap feature and must not set a
+ 	 * valid TTBR.
+@@ -629,13 +644,15 @@ static int apple_dart_hw_reset(struct apple_dart *dart)
+ 	struct apple_dart_stream_map stream_map;
+ 	int i;
+ 
++	if (WARN_ON_ONCE(dart->owned_streams))
++		return -EPERM;
++
+ 	stream_map.dart = dart;
+ 	bitmap_zero(stream_map.sidmap, DART_MAX_STREAMS);
+ 	bitmap_set(stream_map.sidmap, 0, dart->num_streams);
+ 	apple_dart_hw_disable_dma(&stream_map);
+ 	apple_dart_hw_clear_all_ttbrs(&stream_map);
+ 
+-	/* enable all streams globally since TCR is used to control isolation */
+ 	for (i = 0; i < BITS_TO_U32(dart->num_streams); i++)
+ 		writel(U32_MAX, dart->regs + dart->hw->enable_streams + 4 * i);
+ 
+@@ -739,8 +756,12 @@ apple_dart_setup_translation(struct apple_dart_domain *domain,
+ 		&io_pgtable_ops_to_pgtable(domain->pgtbl_ops)->cfg;
+ 
+ 	/* enable all streams globally since TCR is used to control isolation */
+-	for (i = 0; i < BITS_TO_U32(dart->num_streams); i++)
+-		writel(U32_MAX, dart->regs + dart->hw->enable_streams + 4 * i);
++	if (dart->owned_streams) {
++		apple_dart_hw_disable_dma(stream_map);
++	} else {
++		for (i = 0; i < BITS_TO_U32(dart->num_streams); i++)
++			writel(U32_MAX, dart->regs + dart->hw->enable_streams + 4 * i);
++	}
+ 
+ 	for (i = 0; i < pgtbl_cfg->apple_dart_cfg.n_ttbrs; ++i) {
+ 		u64 ttbr = virt_to_phys(pgtbl_cfg->apple_dart_cfg.ttbr[i]);
+@@ -752,6 +773,23 @@ apple_dart_setup_translation(struct apple_dart_domain *domain,
+ 	apple_dart_hw_enable_translation(stream_map,
+ 					 pgtbl_cfg->apple_dart_cfg.n_levels);
+ 	stream_map->dart->hw->invalidate_tlb(stream_map);
++	if (dart->owned_streams) {
++		u32 mask = readl(dart->regs + dart->hw->enable_streams);
++		u32 selected = dart->owned_streams;
++
++		if ((mask & selected) != selected)
++			writel(mask | selected, dart->regs + dart->hw->enable_streams);
++		for_each_set_bit(i, stream_map->sidmap, dart->num_streams) {
++			unsigned int valid = 0;
++
++			for (int j = 0; j < dart->hw->ttbr_count; j++)
++				if (readl(dart->regs + DART_TTBR(dart, i, j)) & dart->hw->ttbr_valid)
++					valid |= BIT(j);
++			dev_info(dart->dev, "ANE direct SID%d attached tcr=%08x valid=%x enable=%08x\n",
++				 i, readl(dart->regs + DART_TCR(dart, i)), valid,
++				 readl(dart->regs + dart->hw->enable_streams));
++		}
++	}
+ }
+ 
+ static void
+@@ -896,6 +934,32 @@ static int apple_dart_domain_add_streams(struct apple_dart_domain *domain,
+ 				      true);
+ }
+ 
++static bool apple_dart_check_handoff(struct apple_dart *dart);
++
++/* Called under the consumer's IOMMU group mutex. All three providers hold
++ * PM references. No handoff write until the entire set has been sampled. */
++static int apple_dart_acquire_streams(struct apple_dart_master_cfg *cfg)
++{
++	struct apple_dart_stream_map *map;
++	bool ready = true;
++	int i;
++
++	if (!cfg->stream_maps[0].dart->owned_streams)
++		return 0;
++	for_each_stream_map(i, cfg, map) {
++		if (!map->dart->owned_streams ||
++		    map->sidmap[0] != map->dart->owned_streams)
++			return -EINVAL;
++		if (!map->dart->streams_acquired && !apple_dart_check_handoff(map->dart))
++			ready = false;
++	}
++	if (i != 3 || !ready)
++		return -EBUSY;
++	for_each_stream_map(i, cfg, map)
++		map->dart->streams_acquired = true;
++	return 0;
++}
++
+ static int apple_dart_attach_dev_paging(struct iommu_domain *domain,
+ 					struct device *dev,
+ 					struct iommu_domain *old)
+@@ -916,6 +980,10 @@ static int apple_dart_attach_dev_paging(struct iommu_domain *domain,
+ 	if (ret)
+ 		goto err;
+ 
++	ret = apple_dart_acquire_streams(cfg);
++	if (ret)
++		goto err;
++
+ 	for_each_stream_map(i, cfg, stream_map) {
+ 		if (!stream_map->dart->locked)
+ 			apple_dart_setup_translation(dart_domain, stream_map);
+@@ -970,10 +1038,13 @@ static int apple_dart_attach_dev_blocked(struct iommu_domain *domain,
+ {
+ 	struct apple_dart_master_cfg *cfg = dev_iommu_priv_get(dev);
+ 	struct apple_dart_stream_map *stream_map;
+-	int i;
++	int i, ret;
+ 
+ 	if (cfg->locked)
+ 		return -EINVAL;
++	ret = apple_dart_acquire_streams(cfg);
++	if (ret)
++		return ret;
+ 
+ 	for_each_stream_map(i, cfg, stream_map)
+ 		WARN_ON(pm_runtime_get_sync(stream_map->dart->dev) < 0);
+@@ -1076,6 +1147,10 @@ static int apple_dart_of_xlate(struct device *dev,
+ 		return -EINVAL;
+ 
+ 	sid = args->args[0];
++	if (dart->owned_streams && ((unsigned int)sid >= dart->num_streams ||
++			     !(dart->owned_streams & BIT(sid)) || args->args_count != 1 ||
++			     !of_device_is_compatible(dev->of_node, "apple,t6001-ane")))
++		return -EINVAL;
+ 
+ 	if (args->args_count == 5) {
+ 		dma_addr_t length = ((dma_addr_t)args->args[3] << 32) | args->args[4];
+@@ -1135,7 +1210,8 @@ static int apple_dart_of_xlate(struct device *dev,
+ 
+ 	cfg_dart = cfg->stream_maps[0].dart;
+ 	if (cfg_dart) {
+-		if (cfg_dart->pgsize != dart->pgsize)
++		if (!!cfg_dart->owned_streams != !!dart->owned_streams ||
++		    cfg_dart->pgsize != dart->pgsize)
+ 			return -EINVAL;
+ 		if (cfg_dart->ias != dart->ias)
+ 			return -EINVAL;
+@@ -1445,6 +1521,51 @@ static bool apple_dart_is_locked(struct apple_dart *dart)
+ 	return !!(readl(dart->regs + dart->hw->lock) & dart->hw->lock_bit);
+ }
+ 
++/* A bit per TTBR slot is enough for the handoff decision. Do not export
++ * physical table addresses, read table contents, or acknowledge faults. */
++static bool apple_dart_check_handoff(struct apple_dart *dart)
++{
++	u32 enable = readl(dart->regs + DART_T8020_STREAMS_ENABLE);
++	u32 error = readl(dart->regs + DART_T8020_ERROR);
++	u32 command = readl(dart->regs + DART_T8020_STREAM_COMMAND);
++	bool locked = apple_dart_is_locked(dart);
++	bool idle = !locked && !(error & DART_T8020_ERROR_FLAG) &&
++		    !(command & DART_T8020_STREAM_COMMAND_BUSY);
++
++	for (unsigned int sid = 0; sid < dart->num_streams; sid += 4)
++		dev_info(dart->dev, "ANE remap sid=%u..%u word=%08x\n",
++			 sid, sid + 3, readl(DART_REMAP(dart, sid)));
++	for (unsigned int sid = 0; sid < dart->num_streams; sid++) {
++		u32 tcr = readl(dart->regs + DART_TCR(dart, sid));
++		u32 valid = 0, nonzero = 0;
++
++		for (unsigned int j = 0; j < dart->hw->ttbr_count; j++) {
++			u32 raw = readl(dart->regs + DART_TTBR(dart, sid, j));
++
++			if (raw)
++				nonzero |= BIT(j);
++			if (raw & dart->hw->ttbr_valid)
++				valid |= BIT(j);
++		}
++		dev_info(dart->dev, "ANE snapshot sid=%u enabled=%u tcr=%08x valid=%x nonzero=%x\n",
++			 sid, !!(enable & BIT(sid)), tcr, valid, nonzero);
++		/* A foreign stream must not alias an owned table or bypass it. */
++		if (!(dart->owned_streams & BIT(sid))) {
++			u32 route = (readl(DART_REMAP(dart, sid)) >> (8 * (sid % 4))) & 0xff;
++
++			if ((tcr & dart->hw->tcr_bypass) ||
++			    ((tcr & DART_T8020_TCR_REMAP_ENABLE) &&
++			     (route >= dart->num_streams || (dart->owned_streams & BIT(route)))))
++				idle = false;
++		}
++		if (valid)
++			idle = false;
++	}
++	dev_info(dart->dev, "ANE snapshot end locked=%u error=%08x command=%08x admissible=%u\n",
++		 locked, error, command, idle);
++	return idle;
++}
++
+ static int apple_dart_probe(struct platform_device *pdev)
+ {
+ 	int ret;
+@@ -1470,6 +1591,27 @@ static int apple_dart_probe(struct platform_device *pdev)
+ 		dev_err(dev, "MMIO region too small (%pr)\n", res);
+ 		return -EINVAL;
+ 	}
++	if (of_device_is_compatible(dev->of_node, "apple,t6001-ane-dart")) {
++		u32 allowed;
++
++		if (!of_machine_is_compatible("apple,t6001") ||
++		    resource_size(res) != SZ_16K || PAGE_SIZE != SZ_16K)
++			return -ENODEV;
++		switch (res->start) {
++		case 0x285800000ULL:
++		case 0x285820000ULL:
++			allowed = BIT(0);
++			break;
++		case 0x285810000ULL:
++			allowed = BIT(0) | BIT(15);
++			break;
++		default:
++			return -EINVAL;
++		}
++		if (of_property_read_u32(dev->of_node, "apple,owned-stream-mask",
++					 &dart->owned_streams) || dart->owned_streams != allowed)
++			return -EINVAL;
++	}
+ 
+ 	dart->irq = platform_get_irq(pdev, 0);
+ 	if (dart->irq < 0)
+@@ -1544,7 +1686,15 @@ static int apple_dart_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	dart->locked = apple_dart_is_locked(dart);
+-	if (!dart->locked) {
++	if (dart->owned_streams) {
++		bool idle = apple_dart_check_handoff(dart);
++
++		if (!idle || dart->pgsize != SZ_16K) {
++			ret = -EBUSY;
++			goto err_clk_disable;
++		}
++		dart->supports_bypass = false;
++	} else if (!dart->locked) {
+ 		ret = apple_dart_hw_reset(dart);
+ 		if (ret)
+ 			goto err_clk_disable;
+@@ -1566,7 +1716,8 @@ static int apple_dart_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_sysfs_remove;
+ 
+-	pm_runtime_put(dev);
++	if (!dart->owned_streams)
++		pm_runtime_put(dev);
+ 
+ 	dev_info(
+ 		&pdev->dev,
+@@ -1590,7 +1741,7 @@ static void apple_dart_remove(struct platform_device *pdev)
+ {
+ 	struct apple_dart *dart = platform_get_drvdata(pdev);
+ 
+-	if (!dart->locked)
++	if (!dart->locked && !dart->owned_streams)
+ 		apple_dart_hw_reset(dart);
+ 
+ 	free_irq(dart->irq, dart);
+@@ -1782,6 +1933,36 @@ static struct platform_driver apple_dart_driver = {
+ 
+ module_platform_driver(apple_dart_driver);
+ 
++/* Registered only by the explicit-load companion, never by the generic
++ * driver above. In particular there is no fallback OF alias for old kernels. */
++#if IS_ENABLED(CONFIG_APPLE_DART_ANE)
++static const struct of_device_id apple_ane_dart_match[] = {
++	{ .compatible = "apple,t6001-ane-dart", .data = &apple_dart_hw_t6000 },
++	{}
++};
++
++static int apple_ane_dart_suspend(struct device *dev)
++{
++	/* No validated handoff across system power loss. */
++	return -EBUSY;
++}
++
++static const struct dev_pm_ops apple_ane_dart_pm = {
++	SYSTEM_SLEEP_PM_OPS(apple_ane_dart_suspend, NULL)
++};
++
++struct platform_driver apple_ane_dart_driver = {
++	.driver = {
++		.name = "apple-ane-dart",
++		.of_match_table = apple_ane_dart_match,
++		.suppress_bind_attrs = true,
++		.pm = pm_sleep_ptr(&apple_ane_dart_pm),
++	},
++	.probe = apple_dart_probe,
++};
++EXPORT_SYMBOL_NS_GPL(apple_ane_dart_driver, "APPLE_DART_INTERNAL");
++#endif
++
+ MODULE_DESCRIPTION("IOMMU API for Apple's DART");
+ MODULE_AUTHOR("Sven Peter <sven@svenpeter.dev>");
+ MODULE_LICENSE("GPL v2");
+-- 
+2.56.0
+

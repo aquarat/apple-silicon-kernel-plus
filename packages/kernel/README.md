@@ -374,6 +374,14 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   `apple-msr` package does not bind there by default
   ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
 
+### Neural Engine resources and scoped DARTs, patches 0070–0073
+
+0070 describes disabled resources; 0071 enables the verified J314c board
+layout in the base DTB. 0072 adds a separate explicit-load DART provider:
+the generic DART driver cannot match these banks. 0073 saves and restores
+the four owned streams across the device PM phases. Enabling the DKMS client
+requires a matching live bootloader DT. See [qualification and limitations](../../docs/apple-ane.md).
+
 ## Thunderbolt in this kernel
 
 - `thunderbolt_apple` (the Apple host router driver, `USB4_APPLE_SOC=m`)

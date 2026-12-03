@@ -1,0 +1,201 @@
+From e493e1986865be407bbcf4da9f6ff4836b59d907 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 09:22:10 +0000
+Subject: [PATCH] iommu/apple-dart: save and restore only the claimed ANE
+ streams across sleep
+
+Quiesce the master first. Snapshot its four streams in late suspend, check the three banks after noirq resume, then restore TTBRs and controls and invalidate only the owned streams. A changed valid root, unsafe foreign route or failed invalidation bars engine restart.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/iommu/apple-dart.c     | 103 ++++++++++++++++++++++++++++++---
+ include/linux/apple-ane-dart.h |   8 +++
+ 2 files changed, 102 insertions(+), 9 deletions(-)
+ create mode 100644 include/linux/apple-ane-dart.h
+
+diff --git a/drivers/iommu/apple-dart.c b/drivers/iommu/apple-dart.c
+index fc151e2..fe54e3e 100644
+--- a/drivers/iommu/apple-dart.c
++++ b/drivers/iommu/apple-dart.c
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include <linux/atomic.h>
++#include <linux/apple-ane-dart.h>
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/dev_printk.h>
+@@ -238,6 +239,11 @@ struct apple_dart {
+ 	u32 locked : 1;
+ 	u32 owned_streams;
+ 	bool streams_acquired;
++	/* On the first provider only: stable while the providers are bound. */
++	struct apple_dart *ane_banks[MAX_DARTS_PER_DEVICE];
++	bool sleep_saved;
++	bool restore_failed;
++	u32 saved_enable;
+ 
+ 	dma_addr_t dma_min;
+ 	dma_addr_t dma_max;
+@@ -955,8 +961,12 @@ static int apple_dart_acquire_streams(struct apple_dart_master_cfg *cfg)
+ 	}
+ 	if (i != 3 || !ready)
+ 		return -EBUSY;
+-	for_each_stream_map(i, cfg, map)
++	if (cfg->stream_maps[0].dart->restore_failed)
++		return -EIO;
++	for_each_stream_map(i, cfg, map) {
+ 		map->dart->streams_acquired = true;
++		cfg->stream_maps[0].dart->ane_banks[i] = map->dart;
++	}
+ 	return 0;
+ }
+ 
+@@ -1523,7 +1533,7 @@ static bool apple_dart_is_locked(struct apple_dart *dart)
+ 
+ /* A bit per TTBR slot is enough for the handoff decision. Do not export
+  * physical table addresses, read table contents, or acknowledge faults. */
+-static bool apple_dart_check_handoff(struct apple_dart *dart)
++static bool apple_dart_check_roots(struct apple_dart *dart, bool resuming)
+ {
+ 	u32 enable = readl(dart->regs + DART_T8020_STREAMS_ENABLE);
+ 	u32 error = readl(dart->regs + DART_T8020_ERROR);
+@@ -1544,8 +1554,12 @@ static bool apple_dart_check_handoff(struct apple_dart *dart)
+ 
+ 			if (raw)
+ 				nonzero |= BIT(j);
+-			if (raw & dart->hw->ttbr_valid)
++			if (raw & dart->hw->ttbr_valid) {
+ 				valid |= BIT(j);
++				if (!resuming || !(dart->owned_streams & BIT(sid)) ||
++				    raw != dart->save_ttbr[sid][j])
++					idle = false;
++			}
+ 		}
+ 		dev_info(dart->dev, "ANE snapshot sid=%u enabled=%u tcr=%08x valid=%x nonzero=%x\n",
+ 			 sid, !!(enable & BIT(sid)), tcr, valid, nonzero);
+@@ -1558,14 +1572,17 @@ static bool apple_dart_check_handoff(struct apple_dart *dart)
+ 			     (route >= dart->num_streams || (dart->owned_streams & BIT(route)))))
+ 				idle = false;
+ 		}
+-		if (valid)
+-			idle = false;
+ 	}
+ 	dev_info(dart->dev, "ANE snapshot end locked=%u error=%08x command=%08x admissible=%u\n",
+ 		 locked, error, command, idle);
+ 	return idle;
+ }
+ 
++static bool apple_dart_check_handoff(struct apple_dart *dart)
++{
++	return apple_dart_check_roots(dart, false);
++}
++
+ static int apple_dart_probe(struct platform_device *pdev)
+ {
+ 	int ret;
+@@ -1941,14 +1958,82 @@ static const struct of_device_id apple_ane_dart_match[] = {
+ 	{}
+ };
+ 
+-static int apple_ane_dart_suspend(struct device *dev)
++bool apple_ane_dart_ready(struct device *consumer)
+ {
+-	/* No validated handoff across system power loss. */
+-	return -EBUSY;
++	struct apple_dart_master_cfg *cfg = dev_iommu_priv_get(consumer);
++
++	return cfg && cfg->stream_maps[0].dart &&
++	       cfg->stream_maps[0].dart->streams_acquired &&
++	       !READ_ONCE(cfg->stream_maps[0].dart->restore_failed);
++}
++EXPORT_SYMBOL_GPL(apple_ane_dart_ready);
++
++/* The client has already quiesced in its normal suspend callback. Save
++ * after that, before genpd's noirq power-down. Restore all three banks as
++ * a set after genpd's noirq power-up and before the client resumes. */
++static int apple_ane_dart_suspend_late(struct device *dev)
++{
++	struct apple_dart *first = dev_get_drvdata(dev);
++
++	if (!first->ane_banks[0])
++		return 0;
++	if (first->restore_failed)
++		return -EIO;
++	for (int i = 0; i < ARRAY_SIZE(first->ane_banks); i++) {
++		struct apple_dart *dart = first->ane_banks[i];
++
++		dart->saved_enable = readl(dart->regs + DART_T8020_STREAMS_ENABLE);
++		for (int sid = 0; sid < dart->num_streams; sid++) {
++			if (!(dart->owned_streams & BIT(sid)))
++				continue;
++			dart->save_tcr[sid] = readl(dart->regs + DART_TCR(dart, sid));
++			for (int j = 0; j < dart->hw->ttbr_count; j++)
++				dart->save_ttbr[sid][j] = readl(dart->regs + DART_TTBR(dart, sid, j));
++		}
++	}
++	first->sleep_saved = true;
++	return 0;
++}
++
++static int apple_ane_dart_resume_early(struct device *dev)
++{
++	struct apple_dart *first = dev_get_drvdata(dev);
++
++	if (!first->sleep_saved)
++		return 0;
++	first->sleep_saved = false;
++	for (int i = 0; i < ARRAY_SIZE(first->ane_banks); i++)
++		if (!apple_dart_check_roots(first->ane_banks[i], true))
++			goto failed;
++	for (int i = 0; i < ARRAY_SIZE(first->ane_banks); i++) {
++		struct apple_dart *dart = first->ane_banks[i];
++		struct apple_dart_stream_map map = { .dart = dart };
++		u32 enable;
++		int sid;
++
++		map.sidmap[0] = dart->owned_streams;
++		apple_dart_hw_disable_dma(&map);
++		for_each_set_bit(sid, map.sidmap, dart->num_streams)
++			for (int j = 0; j < dart->hw->ttbr_count; j++)
++				writel(dart->save_ttbr[sid][j], dart->regs + DART_TTBR(dart, sid, j));
++		if (apple_dart_t8020_hw_stream_command(&map, DART_T8020_STREAM_COMMAND_INVALIDATE))
++			goto failed;
++		for_each_set_bit(sid, map.sidmap, dart->num_streams)
++			writel(dart->save_tcr[sid], dart->regs + DART_TCR(dart, sid));
++		enable = readl(dart->regs + DART_T8020_STREAMS_ENABLE);
++		writel((enable & ~dart->owned_streams) | (dart->saved_enable & dart->owned_streams),
++		       dart->regs + DART_T8020_STREAMS_ENABLE);
++	}
++	dev_info(dev, "ANE restored four owned streams\n");
++	return 0;
++failed:
++	WRITE_ONCE(first->restore_failed, true);
++	dev_err(dev, "ANE resume refused; client must remain stopped\n");
++	return -EIO;
+ }
+ 
+ static const struct dev_pm_ops apple_ane_dart_pm = {
+-	SYSTEM_SLEEP_PM_OPS(apple_ane_dart_suspend, NULL)
++	LATE_SYSTEM_SLEEP_PM_OPS(apple_ane_dart_suspend_late, apple_ane_dart_resume_early)
+ };
+ 
+ struct platform_driver apple_ane_dart_driver = {
+diff --git a/include/linux/apple-ane-dart.h b/include/linux/apple-ane-dart.h
+new file mode 100644
+index 0000000..cf1cfe6
+--- /dev/null
++++ b/include/linux/apple-ane-dart.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_APPLE_ANE_DART_H
++#define _LINUX_APPLE_ANE_DART_H
++
++struct device;
++bool apple_ane_dart_ready(struct device *consumer);
++
++#endif
+-- 
+2.56.0
+

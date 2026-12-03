@@ -1,0 +1,30 @@
+# apple-ane: M1 Max H13 accelerator (DKMS sources)
+
+This is an explicit-load driver for a trusted, privileged client on a
+16 KiB-page T6001 kernel. The board enabled in the base DT is J314c.
+Installing this package does not change a boot image, register a DKMS
+module, load a driver, or add a service. No firmware or models are included.
+
+Build the source and binary RPM using `scripts/make-srpm.sh apple-ane OUT`
+and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
+RPM and the matching kernel-devel package. For the selected running kernel:
+
+```sh
+sudo dkms add apple-ane/0.5.14.3
+sudo dkms install apple-ane/0.5.14.3 -k "$(uname -r)"
+sudo modprobe apple-ane enable=1
+```
+
+The kernel must contain patches 0070–0073, `CONFIG_APPLE_DART_ANE=m`,
+and have received the matching DT **from the bootloader**. The module
+rejects an absent or incompatible tree. Do not substitute generic DART
+compatibles. Once enabled, the provider stays resident until the next
+boot. Its scoped sleep callbacks passed a platform PM test; unattended
+system sleep has not been qualified. Use a separate test boot.
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.3 --all`
+before removing the RPM. Run that on a boot where ANE is not in use.
+
+See [the driver and qualification notes](../../docs/apple-ane.md) in the
+source repository. Source: Eileen Yoon's ANE driver via
+[omarchy-ane v0.5.14](https://github.com/joshuaswarren/omarchy-ane/tree/7a8963096b49409a6a38c7df3358bccd457ab368/ane);
+the MIT notice and individual SPDX licences are retained.

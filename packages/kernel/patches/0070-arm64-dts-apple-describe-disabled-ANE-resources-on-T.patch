@@ -1,0 +1,233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:26:32 +0000
+Subject: [PATCH] arm64: dts: apple: describe disabled ANE resources on T6001
+ and T6002
+
+Keep engine resources separate from the three Linux-managed DARTs and from PMGR. Model one engine per die, with the existing CPU domain and four SET domains. Add only the verified DART providers on T8112.
+
+Addresses, interrupt routing and PMGR bounds were checked on restore trees for J314c, J375d, J413 and J473. The narrow engine window and SET hierarchy follow joshuaswarren/omarchy-ane v0.5.14. None of the new devices is enabled.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/apple/t6000.dtsi     |   1 +
+ arch/arm64/boot/dts/apple/t6001.dtsi     |   5 +
+ arch/arm64/boot/dts/apple/t6002.dtsi     |   5 +
+ arch/arm64/boot/dts/apple/t600x-ane.dtsi | 114 +++++++++++++++++++++++
+ arch/arm64/boot/dts/apple/t8112.dtsi     |  30 ++++++
+ 5 files changed, 155 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/apple/t600x-ane.dtsi
+
+diff --git a/arch/arm64/boot/dts/apple/t6000.dtsi b/arch/arm64/boot/dts/apple/t6000.dtsi
+index 7039b9c..2aef9b8 100644
+--- a/arch/arm64/boot/dts/apple/t6000.dtsi
++++ b/arch/arm64/boot/dts/apple/t6000.dtsi
+@@ -10,6 +10,7 @@
+ /* This chip is just a cut down version of t6001, so include it and disable the missing parts */
+ 
+ #define GPU_REPEAT(x) <x x>
++#define T6000_NO_ANE_NODES
+ 
+ #include "t6001.dtsi"
+ 
+diff --git a/arch/arm64/boot/dts/apple/t6001.dtsi b/arch/arm64/boot/dts/apple/t6001.dtsi
+index 46ce496..033bafc 100644
+--- a/arch/arm64/boot/dts/apple/t6001.dtsi
++++ b/arch/arm64/boot/dts/apple/t6001.dtsi
+@@ -48,6 +48,11 @@
+ #include "t600x-nvme.dtsi"
+ #include "t600x-gpio-pins.dtsi"
+ #include "t600x-pmgr.dtsi"
++#ifndef T6000_NO_ANE_NODES
++#define ANE_COMPAT "apple,t6001-ane"
++#include "t600x-ane.dtsi"
++#undef ANE_COMPAT
++#endif
+ 
+ #undef DIE
+ #undef DIE_NO
+diff --git a/arch/arm64/boot/dts/apple/t6002.dtsi b/arch/arm64/boot/dts/apple/t6002.dtsi
+index d34a03b..3857853 100644
+--- a/arch/arm64/boot/dts/apple/t6002.dtsi
++++ b/arch/arm64/boot/dts/apple/t6002.dtsi
+@@ -269,6 +269,9 @@
+ #include "t600x-pmgr.dtsi"
+ #include "t600x-gpio-pins.dtsi"
+ 
++#define ANE_COMPAT "apple,t6002-ane"
++#include "t600x-ane.dtsi"
++
+ #undef DIE
+ #undef DIE_NO
+ #undef SOC_NODE
+@@ -280,6 +283,8 @@
+ #include "t600x-dieX.dtsi"
+ #include "t600x-nvme.dtsi"
+ #include "t600x-pmgr.dtsi"
++#include "t600x-ane.dtsi"
++#undef ANE_COMPAT
+ 
+ #undef DIE
+ #undef DIE_NO
+diff --git a/arch/arm64/boot/dts/apple/t600x-ane.dtsi b/arch/arm64/boot/dts/apple/t600x-ane.dtsi
+new file mode 100644
+index 0000000..611ec01
+--- /dev/null
++++ b/arch/arm64/boot/dts/apple/t600x-ane.dtsi
+@@ -0,0 +1,114 @@
++// SPDX-License-Identifier: GPL-2.0+ OR MIT
++/*
++ * Apple T6001/T6002 Neural Engine, one instance per die.
++ * Engine window and SET hierarchy: joshuaswarren/omarchy-ane v0.5.14.
++ */
++
++&SOC_NODE {
++	DIE_NODE(ane_dart0): iommu@285800000 {
++		compatible = "apple,t6000-dart";
++		reg = <0x2 0x85800000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <AIC_IRQ DIE_NO 771 IRQ_TYPE_LEVEL_HIGH>;
++		power-domains = <&DIE_NODE(ps_ane_sys)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ane_dart1): iommu@285810000 {
++		compatible = "apple,t6000-dart";
++		reg = <0x2 0x85810000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <AIC_IRQ DIE_NO 771 IRQ_TYPE_LEVEL_HIGH>;
++		power-domains = <&DIE_NODE(ps_ane_sys_cpu)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ane_dart2): iommu@285820000 {
++		compatible = "apple,t6000-dart";
++		reg = <0x2 0x85820000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <AIC_IRQ DIE_NO 771 IRQ_TYPE_LEVEL_HIGH>;
++		power-domains = <&DIE_NODE(ps_ane_sys_cpu)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ane): npu@285c04000 {
++		compatible = ANE_COMPAT;
++		reg = <0x2 0x85c04000 0 0x24000>;
++		reg-names = "engine";
++		interrupt-parent = <&aic>;
++		interrupts = <AIC_IRQ DIE_NO 770 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "ane";
++		iommus = <&DIE_NODE(ane_dart0) 0>, <&DIE_NODE(ane_dart1) 0>,
++			 <&DIE_NODE(ane_dart2) 0>;
++		power-domains = <&DIE_NODE(ps_ane_sys_cpu)>, <&DIE_NODE(ps_ane_set1)>,
++				<&DIE_NODE(ps_ane_set2)>, <&DIE_NODE(ps_ane_set3)>,
++				<&DIE_NODE(ps_ane_set4)>;
++		status = "disabled";
++	};
++};
++
++&DIE_NODE(pmgr) {
++	DIE_NODE(ps_ane_set0): power-controller@c000 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc000 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_set0);
++		power-domains = <&DIE_NODE(ps_ane_sys_cpu)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ps_ane_base): power-controller@c008 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc008 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_base);
++		power-domains = <&DIE_NODE(ps_ane_set0)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ps_ane_set1): power-controller@c010 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc010 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_set1);
++		power-domains = <&DIE_NODE(ps_ane_base)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ps_ane_set2): power-controller@c018 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc018 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_set2);
++		power-domains = <&DIE_NODE(ps_ane_base)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ps_ane_set3): power-controller@c020 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc020 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_set3);
++		power-domains = <&DIE_NODE(ps_ane_base)>;
++		status = "disabled";
++	};
++
++	DIE_NODE(ps_ane_set4): power-controller@c028 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc028 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = DIE_LABEL(ane_set4);
++		power-domains = <&DIE_NODE(ps_ane_base)>;
++		status = "disabled";
++	};
++};
+diff --git a/arch/arm64/boot/dts/apple/t8112.dtsi b/arch/arm64/boot/dts/apple/t8112.dtsi
+index 713413d..a23f633 100644
+--- a/arch/arm64/boot/dts/apple/t8112.dtsi
++++ b/arch/arm64/boot/dts/apple/t8112.dtsi
+@@ -1736,6 +1736,36 @@
+ 			resets = <&ps_avd_sys>;
+ 		};
+ 
++		ane_dart0: iommu@26b800000 {
++			compatible = "apple,t8112-dart", "apple,t8110-dart";
++			reg = <0x2 0x6b800000 0 0x4000>;
++			#iommu-cells = <1>;
++			interrupt-parent = <&aic>;
++			interrupts = <AIC_IRQ 521 IRQ_TYPE_LEVEL_HIGH>;
++			power-domains = <&ps_ane_sys>;
++			status = "disabled";
++		};
++
++		ane_dart1: iommu@26b810000 {
++			compatible = "apple,t8112-dart", "apple,t8110-dart";
++			reg = <0x2 0x6b810000 0 0x4000>;
++			#iommu-cells = <1>;
++			interrupt-parent = <&aic>;
++			interrupts = <AIC_IRQ 521 IRQ_TYPE_LEVEL_HIGH>;
++			power-domains = <&ps_ane_sys>;
++			status = "disabled";
++		};
++
++		ane_dart2: iommu@26b820000 {
++			compatible = "apple,t8112-dart", "apple,t8110-dart";
++			reg = <0x2 0x6b820000 0 0x4000>;
++			#iommu-cells = <1>;
++			interrupt-parent = <&aic>;
++			interrupts = <AIC_IRQ 521 IRQ_TYPE_LEVEL_HIGH>;
++			power-domains = <&ps_ane_sys>;
++			status = "disabled";
++		};
++
+ 		dispext0_dart: iommu@271304000 {
+ 			compatible = "apple,t8112-dart", "apple,t8110-dart";
+ 			reg = <0x2 0x71304000 0x0 0x4000>;
