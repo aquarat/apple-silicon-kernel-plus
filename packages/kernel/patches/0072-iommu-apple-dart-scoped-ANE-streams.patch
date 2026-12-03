@@ -7,8 +7,6 @@ Subject: [PATCH] iommu/apple-dart: admit and program only the T6001 ANE
 Keep the three scoped providers behind a separate explicit-load module. Sample all table roots, lock and busy state and foreign routes before attach. Use direct shared page tables for the allowed SIDs, with ordinary acknowledged fault handling. Keep the provider resident; system sleep after opt-in is not qualified.
 
 Assisted-by: OpenAI:gpt-6.2-astra
-
-Co-Authored-By: GPT-6.2 Astra <noreply@openai.com>
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/iommu/Kconfig          |   7 ++

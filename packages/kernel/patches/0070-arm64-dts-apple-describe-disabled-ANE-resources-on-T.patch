@@ -9,8 +9,6 @@ Keep engine resources separate from the three Linux-managed DARTs and from PMGR.
 Addresses, interrupt routing and PMGR bounds were checked on restore trees for J314c, J375d, J413 and J473. The narrow engine window and SET hierarchy follow joshuaswarren/omarchy-ane v0.5.14. None of the new devices is enabled.
 
 Assisted-by: OpenAI:gpt-6.2-astra
-
-Co-Authored-By: GPT-6.2 Astra <noreply@openai.com>
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  arch/arm64/boot/dts/apple/t6000.dtsi     |   1 +

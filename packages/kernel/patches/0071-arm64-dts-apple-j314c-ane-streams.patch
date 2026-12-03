@@ -6,8 +6,6 @@ Subject: [PATCH] arm64: dts: apple: describe the J314c ANE stream assignments
 Use a dedicated compatible without a generic fallback. References to the existing CPU power-domain label emit its phandle in the base DTB.
 
 Assisted-by: OpenAI:gpt-6.2-astra
-
-Co-Authored-By: GPT-6.2 Astra <noreply@openai.com>
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  .../devicetree/bindings/iommu/apple,dart.yaml | 20 ++++++++++++

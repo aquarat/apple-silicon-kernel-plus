@@ -7,8 +7,6 @@ Subject: [PATCH] iommu/apple-dart: save and restore only the claimed ANE
 Quiesce the master first. Snapshot its four streams in late suspend, check the three banks after noirq resume, then restore TTBRs and controls and invalidate only the owned streams. A changed valid root, unsafe foreign route or failed invalidation bars engine restart.
 
 Assisted-by: OpenAI:gpt-6.2-astra
-
-Co-Authored-By: GPT-6.2 Astra <noreply@openai.com>
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/iommu/apple-dart.c     | 103 ++++++++++++++++++++++++++++++---
