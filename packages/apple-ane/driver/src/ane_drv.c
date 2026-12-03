@@ -11,6 +11,7 @@
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
+#include <linux/apple-ane-dart.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/scatterlist.h>
@@ -1129,6 +1130,8 @@ static int __maybe_unused ane_runtime_suspend(struct device *dev)
 
 static int __maybe_unused ane_runtime_resume(struct device *dev)
 {
+	if (!apple_ane_dart_ready(dev))
+		return -EIO;
 	return ane_tm_enable(dev_get_drvdata(dev));
 }
 

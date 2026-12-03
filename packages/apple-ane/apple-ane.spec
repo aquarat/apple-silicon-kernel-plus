@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.2
+Version:        0.5.14.3
 Release:        1%{?dist}
 Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
@@ -38,6 +38,9 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_usrsrc}/apple-ane-%{version}
 
 %changelog
+* Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.3-1
+- Check DART readiness before restarting the H13 engine after sleep.
+
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.2-1
 - Use scoped T6001 DARTs and reserve the observed SID 15 read target.
 

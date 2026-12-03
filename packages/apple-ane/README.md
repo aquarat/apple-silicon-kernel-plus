@@ -10,17 +10,18 @@ and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
 RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-sudo dkms add apple-ane/0.5.14.2
-sudo dkms install apple-ane/0.5.14.2 -k "$(uname -r)"
+sudo dkms add apple-ane/0.5.14.3
+sudo dkms install apple-ane/0.5.14.3 -k "$(uname -r)"
 sudo modprobe apple-ane enable=1
 ```
 
-The kernel must contain patches 0070–0072, `CONFIG_APPLE_DART_ANE=m`,
+The kernel must contain patches 0070–0073, `CONFIG_APPLE_DART_ANE=m`,
 and have received the matching DT **from the bootloader**. The module
 rejects an absent or incompatible tree. Do not substitute generic DART
 compatibles. Once enabled, the provider stays resident until the next
-boot and does not support system sleep. Use a separate test boot.
-Remove the DKMS installation with `dkms remove apple-ane/0.5.14.2 --all`
+boot. Its scoped sleep callbacks passed a platform PM test; unattended
+system sleep has not been qualified. Use a separate test boot.
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.3 --all`
 before removing the RPM. Run that on a boot where ANE is not in use.
 
 See [the driver and qualification notes](../../docs/apple-ane.md) in the
