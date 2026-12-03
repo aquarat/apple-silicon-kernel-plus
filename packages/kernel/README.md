@@ -374,11 +374,12 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   `apple-msr` package does not bind there by default
   ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
 
-### Neural Engine resources, patch 0070
+### Neural Engine resources and scoped DARTs, patches 0070–0072
 
-Disabled T6001/T6002 devices describe one ANE and three DARTs per die.
-T8112 has only the disabled DARTs. Resource ownership, sources and
-build results: [ANE device tree](../../docs/ane-device-tree.md).
+0070 describes disabled resources; 0071 enables the verified J314c board
+layout in the base DTB. 0072 adds a separate explicit-load DART provider:
+the generic DART driver cannot match these banks. Enabling the DKMS client
+requires a matching live bootloader DT. See [qualification and limitations](../../docs/apple-ane.md).
 
 ## Thunderbolt in this kernel
 
