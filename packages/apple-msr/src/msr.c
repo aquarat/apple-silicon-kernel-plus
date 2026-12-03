@@ -107,14 +107,21 @@ static void device_run(void *prv)
 	struct msr_ctx *ctx = prv;
 	struct msr_dev *msr = ctx->msr;
 	struct vb2_v4l2_buffer *src, *dst;
+	int id;
 
 	src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
 	src->sequence = ctx->osequence++;
 
 	dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
 
-	atomic_set(&msr->job_active, 1);
-	schedule_delayed_work(&msr->watchdog, msecs_to_jiffies(MSR_WATCHDOG_MS));
+	/* m2m runs one job at a time, so job_seq needs no lock */
+	id = ++msr->job_seq;
+	if (!id)
+		id = ++msr->job_seq;
+	WRITE_ONCE(msr->job_deadline, jiffies + msecs_to_jiffies(MSR_WATCHDOG_MS));
+	/* pairs with the acquire in msr_watchdog(): the deadline is this job's */
+	atomic_set_release(&msr->job_active, id);
+	mod_delayed_work(system_wq, &msr->watchdog, msecs_to_jiffies(MSR_WATCHDOG_MS));
 	msr->hw->start(ctx, vb_to_msr(src), vb_to_msr(dst));
 }
 
@@ -146,10 +153,10 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
 	/*
 	 * The line is requested IRQF_SHARED and the block is idle between
 	 * jobs: with no job running there is nothing to finish (and no
-	 * context to dereference). The flag also settles a race with the
+	 * context to dereference). job_active also settles a race with the
 	 * watchdog: whoever clears it finishes the job.
 	 */
-	if (!ctx || atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
+	if (!ctx || !atomic_xchg(&msr->job_active, 0))
 		return IRQ_NONE;
 	cancel_delayed_work(&msr->watchdog);
 
@@ -171,10 +178,26 @@ static void msr_watchdog(struct work_struct *work)
 {
 	struct msr_dev *msr = container_of(to_delayed_work(work),
 					   struct msr_dev, watchdog);
-	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
+	int id = atomic_read_acquire(&msr->job_active);
+	unsigned long deadline;
+	struct msr_ctx *ctx;
 
-	if (atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
+	if (!id)
 		return;
+	deadline = READ_ONCE(msr->job_deadline);
+	/* a later job than the one this run was queued for: wait for its time */
+	if (time_before(jiffies, deadline)) {
+		mod_delayed_work(system_wq, &msr->watchdog, deadline - jiffies);
+		return;
+	}
+	/*
+	 * Only this job: if the IRQ finished it meanwhile and the next one
+	 * started, job_active holds another number and this fails.
+	 */
+	if (atomic_cmpxchg(&msr->job_active, id, 0) != id)
+		return;
+	/* the job is ours to finish, so it is still the current one */
+	ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
 	dev_err(msr->dev, "job timed out (status %#x, debug %#x), resetting\n",
 		readl(msr->base + 0x1c), readl(msr->base + 0x9c));
 	writel(0, msr->base + 0x18);

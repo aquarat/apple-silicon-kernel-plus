@@ -32,7 +32,7 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
    the `msr0`/`msr0_ase_core` power domains on the live tree by compatible
    and label and giving them a phandle if nothing referenced them before.
    No boot-image change; it refuses to run where the node exists.
-2. **Driver and device-tree bugs** (package patches 0001-0005, kernel
+2. **Driver and device-tree bugs** (package patches 0001-0006, kernel
    patch 0080):
    - 0080 (kernel, device tree): the t600x MSR interrupts are off by 100.
      The hardware (and Apple's device trees for t6001 and t6002, both dies)
@@ -67,7 +67,13 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
    - 0002: no recovery from a lost completion interrupt (the device and
      every later STREAMOFF/close would wait forever), and the shared
      interrupt handler dereferenced a NULL context when no job ran. A
-     2-second watchdog now fails the job and resets the block.
+     2-second watchdog now fails the job and resets the block. Each job
+     has a number, so a watchdog run that comes late for one job cannot
+     fail the next one (found in review, 7.3.4.4).
+   - 0006: frames up to 65536 x 65536 were accepted, but V4L2's 32-bit
+     `sizeimage` wrapped for large frames (RGBA at 32769 x 32768: 512 KiB)
+     while the hardware was programmed with the full size. Width and
+     height are now limited to 16384 (found in review, 7.3.4.4).
 
 ## Status: works on M2 (t8112); M1 Pro/Max/Ultra (t600x) unsupported
 

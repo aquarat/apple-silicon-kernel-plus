@@ -5,7 +5,7 @@
 %global base_kernel 7.3.4-900.asahiwip.plus5.fc44
 
 Name:           apple-msr
-Version:        7.3.4.3
+Version:        7.3.4.4
 Release:        1%{?dist}
 Summary:        Apple MSR scaler and colour-space converter driver (DKMS source)
 License:        GPL-2.0-only
@@ -99,6 +99,11 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %{_unitdir}/apple-msr-overlay.service
 
 %changelog
+* Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.4-1
+- Review fixes: 0002's watchdog numbers the jobs, so a run that is late
+  for one job cannot fail the next one with the old context; new 0006
+  limits frames to 16384 x 16384 (V4L2's 32-bit buffer sizes wrapped for
+  larger RGB frames while the hardware got the full size).
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.3-1
 - t600x unsupported: on an M1 Max every job still times out with every
   switch, alone and combined. New 0005: t600x nodes are bound only with

@@ -838,8 +838,15 @@ static void *msr_adjust_and_map_format(struct msr_ctx *ctx,
 const struct msr_hw msr_hw = {
 	.min_width = 1,
 	.min_height = 1,
-	.max_width = 1 << 16,
-	.max_height = 1 << 16,
+	/*
+	 * V4L2's sizeimage is 32 bits: at 65536 x 65536 a 4-byte format's
+	 * plane size wrapped (RGBA at 32769 x 32768 came out as 512 KiB),
+	 * and the hardware would have been given buffers far smaller than
+	 * the frame. 16384 x 16384 keeps every format here under 4 GiB
+	 * (at most 6 bytes a pixel, P410: 1.5 GiB a frame).
+	 */
+	.max_width = 1 << 14,
+	.max_height = 1 << 14,
 	.max_scaling_factor = 16,
 	.stride_alignment = 16,
 	.start = msr_hw_start,

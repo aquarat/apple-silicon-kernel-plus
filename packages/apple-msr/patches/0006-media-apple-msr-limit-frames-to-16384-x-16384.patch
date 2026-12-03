@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:41:35 +0000
+Subject: [PATCH 6/6] media: apple: msr: limit frames to 16384 x 16384
+
+The driver accepted frames up to 65536 x 65536, but V4L2's sizeimage
+is 32 bits: a 4-byte format at 32769 x 32768 needs 4295491584 bytes,
+which wrapped to 524288. queue_setup() and buf_prepare() checked buffers
+against the wrapped size while the hardware was programmed with the
+full width, height and stride, so it could read and write far past the
+buffers.
+
+Limit width and height to 16384. The largest format the driver offers
+(P410, 6 bytes a pixel) then needs at most 1.5 GiB, so no plane size
+can wrap.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr-hw.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/msr-hw.c b/msr-hw.c
+index 36cccd7..ad7180c 100644
+--- a/msr-hw.c
++++ b/msr-hw.c
+@@ -838,8 +838,15 @@ static void *msr_adjust_and_map_format(struct msr_ctx *ctx,
+ const struct msr_hw msr_hw = {
+ 	.min_width = 1,
+ 	.min_height = 1,
+-	.max_width = 1 << 16,
+-	.max_height = 1 << 16,
++	/*
++	 * V4L2's sizeimage is 32 bits: at 65536 x 65536 a 4-byte format's
++	 * plane size wrapped (RGBA at 32769 x 32768 came out as 512 KiB),
++	 * and the hardware would have been given buffers far smaller than
++	 * the frame. 16384 x 16384 keeps every format here under 4 GiB
++	 * (at most 6 bytes a pixel, P410: 1.5 GiB a frame).
++	 */
++	.max_width = 1 << 14,
++	.max_height = 1 << 14,
+ 	.max_scaling_factor = 16,
+ 	.stride_alignment = 16,
+ 	.start = msr_hw_start,

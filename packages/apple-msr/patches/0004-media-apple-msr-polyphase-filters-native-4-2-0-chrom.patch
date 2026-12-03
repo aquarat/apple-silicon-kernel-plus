@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 15:40:32 +0000
-Subject: [PATCH 4/4] media: apple: msr: polyphase filters, native 4:2:0
+Subject: [PATCH 4/6] media: apple: msr: polyphase filters, native 4:2:0
  chroma, centred start
 
 Output quality was far below a software scaler (38 dB PSNR at 1080p to
@@ -5283,7 +5283,7 @@ index cb8ee19..36cccd7 100644
  			config |= MSR_CMM_PRE;
  		}
 diff --git a/msr.c b/msr.c
-index dce3c82..27904b3 100644
+index 4792402..858974a 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -52,6 +52,12 @@ MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every j
@@ -5300,10 +5300,10 @@ index dce3c82..27904b3 100644
  module_param_named(id_latch, msr_id_latch, bool, 0444);
  MODULE_PARM_DESC(id_latch, "write 1 then 0 to the version register before reading it");
 diff --git a/msr.h b/msr.h
-index be12377..bc44274 100644
+index 30e136f..281f6a8 100644
 --- a/msr.h
 +++ b/msr.h
-@@ -97,6 +97,8 @@ struct msr_dev {
+@@ -104,6 +104,8 @@ struct msr_dev {
  extern int msr_ase_power;
  extern bool msr_dma_tunables;
  extern bool msr_macos_irq;

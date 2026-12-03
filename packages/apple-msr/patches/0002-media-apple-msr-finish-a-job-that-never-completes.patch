@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 12:27:55 +0000
-Subject: [PATCH 2/4] media: apple: msr: finish a job that never completes
+Subject: [PATCH 2/6] media: apple: msr: finish a job that never completes
 
 The completion interrupt is requested IRQF_SHARED, and the handler
 dereferenced the current m2m context unconditionally: an interrupt with
@@ -19,41 +19,54 @@ finishes the job.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- msr.c | 37 +++++++++++++++++++++++++++++++++++++
- msr.h |  7 +++++++
- 2 files changed, 44 insertions(+)
+ msr.c | 60 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ msr.h | 14 ++++++++++++++
+ 2 files changed, 74 insertions(+)
 
 diff --git a/msr.c b/msr.c
-index 8545969..c67f35b 100644
+index 8545969..1c4b8cc 100644
 --- a/msr.c
 +++ b/msr.c
-@@ -46,6 +46,8 @@ static void device_run(void *prv)
+@@ -40,12 +40,21 @@ static void device_run(void *prv)
+ 	struct msr_ctx *ctx = prv;
+ 	struct msr_dev *msr = ctx->msr;
+ 	struct vb2_v4l2_buffer *src, *dst;
++	int id;
+ 
+ 	src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
+ 	src->sequence = ctx->osequence++;
  
  	dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
  
-+	atomic_set(&msr->job_active, 1);
-+	schedule_delayed_work(&msr->watchdog, msecs_to_jiffies(MSR_WATCHDOG_MS));
++	/* m2m runs one job at a time, so job_seq needs no lock */
++	id = ++msr->job_seq;
++	if (!id)
++		id = ++msr->job_seq;
++	WRITE_ONCE(msr->job_deadline, jiffies + msecs_to_jiffies(MSR_WATCHDOG_MS));
++	/* pairs with the acquire in msr_watchdog(): the deadline is this job's */
++	atomic_set_release(&msr->job_active, id);
++	mod_delayed_work(system_wq, &msr->watchdog, msecs_to_jiffies(MSR_WATCHDOG_MS));
  	msr->hw->start(ctx, vb_to_msr(src), vb_to_msr(dst));
  }
  
-@@ -74,6 +76,16 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
+@@ -74,6 +83,16 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
  	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
  	enum vb2_buffer_state state;
  
 +	/*
 +	 * The line is requested IRQF_SHARED and the block is idle between
 +	 * jobs: with no job running there is nothing to finish (and no
-+	 * context to dereference). The flag also settles a race with the
++	 * context to dereference). job_active also settles a race with the
 +	 * watchdog: whoever clears it finishes the job.
 +	 */
-+	if (!ctx || atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
++	if (!ctx || !atomic_xchg(&msr->job_active, 0))
 +		return IRQ_NONE;
 +	cancel_delayed_work(&msr->watchdog);
 +
  	if (msr->hw->handle_irq(msr))
  		state = VB2_BUF_STATE_DONE;
  	else
-@@ -83,6 +95,28 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
+@@ -83,6 +102,44 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
  	return IRQ_HANDLED;
  }
  
@@ -66,10 +79,26 @@ index 8545969..c67f35b 100644
 +{
 +	struct msr_dev *msr = container_of(to_delayed_work(work),
 +					   struct msr_dev, watchdog);
-+	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
++	int id = atomic_read_acquire(&msr->job_active);
++	unsigned long deadline;
++	struct msr_ctx *ctx;
 +
-+	if (atomic_cmpxchg(&msr->job_active, 1, 0) != 1)
++	if (!id)
 +		return;
++	deadline = READ_ONCE(msr->job_deadline);
++	/* a later job than the one this run was queued for: wait for its time */
++	if (time_before(jiffies, deadline)) {
++		mod_delayed_work(system_wq, &msr->watchdog, deadline - jiffies);
++		return;
++	}
++	/*
++	 * Only this job: if the IRQ finished it meanwhile and the next one
++	 * started, job_active holds another number and this fails.
++	 */
++	if (atomic_cmpxchg(&msr->job_active, id, 0) != id)
++		return;
++	/* the job is ours to finish, so it is still the current one */
++	ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
 +	dev_err(msr->dev, "job timed out (status %#x), resetting\n",
 +		readl(msr->base + 0x1c));
 +	writel(0, msr->base + 0x18);
@@ -82,7 +111,7 @@ index 8545969..c67f35b 100644
  static const struct v4l2_m2m_ops msr_m2m_ops = {
  	.device_run = device_run,
  };
-@@ -867,6 +901,8 @@ static int msr_probe(struct platform_device *pdev)
+@@ -867,6 +924,8 @@ static int msr_probe(struct platform_device *pdev)
  	msr->dev = &pdev->dev;
  	spin_lock_init(&msr->ctrl_lock);
  	mutex_init(&msr->mutex);
@@ -91,7 +120,7 @@ index 8545969..c67f35b 100644
  
  	pm_runtime_enable(msr->dev);
  
-@@ -959,6 +995,7 @@ static void msr_remove(struct platform_device *pdev)
+@@ -959,6 +1018,7 @@ static void msr_remove(struct platform_device *pdev)
  
  	v4l2_info(&msr->v4l2_dev, "Removing\n");
  
@@ -100,7 +129,7 @@ index 8545969..c67f35b 100644
  	video_unregister_device(msr->vfd);
  	v4l2_device_unregister(&msr->v4l2_dev);
 diff --git a/msr.h b/msr.h
-index 07b41bd..ac0a755 100644
+index 07b41bd..3a8d3a9 100644
 --- a/msr.h
 +++ b/msr.h
 @@ -14,6 +14,7 @@
@@ -111,12 +140,19 @@ index 07b41bd..ac0a755 100644
  
  #include <media/videobuf2-v4l2.h>
  #include <media/v4l2-ctrls.h>
-@@ -76,8 +77,14 @@ struct msr_dev {
+@@ -76,8 +77,21 @@ struct msr_dev {
  	/* ctrl parm lock */
  	spinlock_t ctrl_lock;
  	const struct msr_hw *hw;
-+	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
++	/*
++	 * The number of the job on the hardware, 0 when there is none; cleared
++	 * by whoever finishes the job, the IRQ or the watchdog. A number rather
++	 * than a flag, so a watchdog run that was late for one job cannot take
++	 * the next.
++	 */
 +	atomic_t job_active;
++	int job_seq;			/* numbers the jobs (device_run only) */
++	unsigned long job_deadline;	/* jiffies; set before job_active */
 +	struct delayed_work watchdog;
  };
  

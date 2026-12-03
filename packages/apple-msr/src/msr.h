@@ -83,8 +83,15 @@ struct msr_dev {
 	/* ctrl parm lock */
 	spinlock_t ctrl_lock;
 	const struct msr_hw *hw;
-	/* set while a job is on the hardware; cleared by the IRQ or the watchdog */
+	/*
+	 * The number of the job on the hardware, 0 when there is none; cleared
+	 * by whoever finishes the job, the IRQ or the watchdog. A number rather
+	 * than a flag, so a watchdog run that was late for one job cannot take
+	 * the next.
+	 */
 	atomic_t job_active;
+	int job_seq;			/* numbers the jobs (device_run only) */
+	unsigned long job_deadline;	/* jiffies; set before job_active */
 	struct delayed_work watchdog;
 	/* NULL for compatibles without known constants: behave as before */
 	const struct msr_soc_data *soc;

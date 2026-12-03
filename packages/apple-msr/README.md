@@ -75,6 +75,8 @@ process until a restart.
 - 0005: t600x nodes (`apple,t6000-msr`, used by t6000/t6001/t6002) are not
   bound unless `t600x=1` is given, so a 7.3 device tree on those machines
   leaves no device whose jobs time out.
+- 0006: frames are limited to 16384 x 16384; above that V4L2's 32-bit
+  buffer sizes could wrap while the hardware was given the full size.
 
 The t600x device trees' MSR interrupt numbers are wrong as well (off by
 100); that fix is a kernel patch (`packages/kernel/patches/0080-*`).
