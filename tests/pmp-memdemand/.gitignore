@@ -1,0 +1,6 @@
+/results/
+/workloads/stream
+/workloads/membursts
+/workloads/migrate
+/workloads/matvec
+/workloads/pipebench

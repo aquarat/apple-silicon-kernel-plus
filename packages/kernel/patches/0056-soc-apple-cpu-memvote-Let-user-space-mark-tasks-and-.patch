@@ -1,0 +1,700 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:22:25 +0000
+Subject: [PATCH] soc: apple: cpu-memvote: Let user space mark tasks and
+ cgroups memory-bound
+
+Whatever a policy guesses, the owner of a workload often knows it is
+memory-bound (an LLM inference server, a database scan, a STREAM run).
+With hint=1, a cluster asks for hint_kbps while it runs a task user
+space marked so, in any mode, from the moment the task is switched in
+and without the PMU gates (like uclamp: the hint is the owner's word),
+and drops it hold_ms after the last such task stopped running there.
+It is a separate request per cluster, so it adds to whatever the mode
+asks for; mode=off with hint=1 votes for hinted tasks only.
+
+Two ways to mark tasks, both writable at run time:
+
+- hint_pid: "PID" sets task_struct::mem_demand.hint on every thread of
+  that process, "-PID" clears it. Threads and children created later
+  inherit it (fork copies it) and exec keeps it, so a wrapper can mark
+  itself and exec the real program, and a running process can be
+  marked from outside.
+- hint_cgroups: "+/path" adds a cgroup2 path, "-/path" removes it,
+  "clear" removes all (up to 16); tasks in that cgroup or below it are
+  hinted. Paths are resolved again every second, so a cgroup that does
+  not exist yet, or is removed and created again (a systemd unit or
+  slice restarting), gets the hint when it appears. For systemd,
+  register a slice once (e.g. "hint_cgroups=/membound.slice" in
+  modprobe.d) and give the units Slice=membound.slice. Reading the
+  parameter lists each path as active or pending.
+
+Both take effect at the task's next context switch. The check is a
+byte in the task and, while cgroups are registered, an ancestor test
+per registered cgroup (RCU), behind static keys; with hint=0 the
+context-switch probe is not registered at all.
+
+Why not a cgroup interface file, a sched_setattr() flag or a prctl():
+each would be a core scheduler and UAPI change, and an ABI, for what is
+so far one driver's policy. The per-task byte (SCHED_MEM_DEMAND) is the
+only core state, it gives inheritance across fork without code, and
+cgroup paths cover systemd units without touching the cgroup core.
+Setting hints is a root operation (module parameters).
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/soc/apple/Kconfig              |   3 +-
+ drivers/soc/apple/Makefile             |   2 +-
+ drivers/soc/apple/cpu-memvote-engine.c |  91 ++++++-
+ drivers/soc/apple/cpu-memvote-hint.c   | 344 +++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote.c        |   5 +-
+ drivers/soc/apple/cpu-memvote.h        |  10 +
+ 6 files changed, 443 insertions(+), 12 deletions(-)
+ create mode 100644 drivers/soc/apple/cpu-memvote-hint.c
+
+diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
+index 6767b0a80..cfe1f45a3 100644
+--- a/drivers/soc/apple/Kconfig
++++ b/drivers/soc/apple/Kconfig
+@@ -128,6 +128,7 @@ config APPLE_CPU_MEMVOTE
+ 	tristate "Apple SoC CPU cluster memory-bandwidth votes"
+ 	depends on ARCH_APPLE || COMPILE_TEST
+ 	depends on INTERCONNECT_APPLE_PMP && CPU_FREQ && PERF_EVENTS
++	depends on CGROUPS
+ 	select SCHED_MEM_DEMAND
+ 	default m if ARCH_APPLE
+ 	help
+@@ -142,7 +143,7 @@ config APPLE_CPU_MEMVOTE
+ 	  The policy is chosen at run time (module parameter "mode"): sampled
+ 	  every 10 ms (the default), decided with the CPU frequency and
+ 	  every ~1 ms of CPU time, or following each task's own memory
+-	  intensity.
++	  intensity. User space can mark processes and cgroups memory-bound.
+ 
+ endmenu
+ 
+diff --git a/drivers/soc/apple/Makefile b/drivers/soc/apple/Makefile
+index cfb837721..a2c97e3f1 100644
+--- a/drivers/soc/apple/Makefile
++++ b/drivers/soc/apple/Makefile
+@@ -28,4 +28,4 @@ obj-$(CONFIG_APPLE_PMP) += pmp.o
+ 
+ obj-$(CONFIG_APPLE_CPU_MEMVOTE) += apple-cpu-memvote.o
+ apple-cpu-memvote-y = cpu-memvote.o
+-apple-cpu-memvote-y += cpu-memvote-engine.o
++apple-cpu-memvote-y += cpu-memvote-engine.o cpu-memvote-hint.o
+diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
+index 21d577627..165d92bf2 100644
+--- a/drivers/soc/apple/cpu-memvote-engine.c
++++ b/drivers/soc/apple/cpu-memvote-engine.c
+@@ -23,7 +23,10 @@
+  *   at or above mpkc, from the moment the task is switched in, on whichever
+  *   cluster; the cluster's request follows its frequency as above.
+  *
+- * Each source of requests (fast: the cpufreq or task policy) has its own
++ * - hint=1 (cpu-memvote-hint.c, in any mode): a CPU running a task that user
++ *   space marked memory-bound makes its cluster ask for hint_kbps.
++ *
++ * Each source of requests (fast: the cpufreq or task policy; hint) has its own
+  * interconnect path per cluster, beside the sampled policy's; the
+  * provider keeps the largest request per cluster and writes
+  * the PMP slot only when the request word changes. The atomic paths only
+@@ -78,6 +81,7 @@
+ enum {
+ 	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
+ 	MVX_TASK	= BIT(1),	/* mode=task */
++	MVX_HINT	= BIT(2),	/* hint=1 */
+ };
+ 
+ #define MVX_FAST	(MVX_CPUFREQ | MVX_TASK)
+@@ -86,7 +90,7 @@ enum {
+ enum {
+ 	MVX_P_FREQ	= BIT(0),	/* cpu_frequency: MVX_FAST */
+ 	MVX_P_IDLE	= BIT(1),	/* cpu_idle: MVX_CPUFREQ */
+-	MVX_P_SWITCH	= BIT(2),	/* sched_switch: MVX_TASK */
++	MVX_P_SWITCH	= BIT(2),	/* sched_switch: MVX_TASK, MVX_HINT */
+ };
+ 
+ #define MVX_P_LAST	MVX_P_SWITCH
+@@ -95,8 +99,8 @@ enum {
+ #define MVX_AVG_SHIFT	4
+ 
+ /* Sources of requests, each with its own interconnect path per cluster */
+-enum { MVX_SRC_FAST, MVX_NR_SRC };
+-static const char * const mvx_src_names[MVX_NR_SRC] = { "fast" };
++enum { MVX_SRC_FAST, MVX_SRC_HINT, MVX_NR_SRC };
++static const char * const mvx_src_names[MVX_NR_SRC] = { "fast", "hint" };
+ 
+ static unsigned int tick_kcyc = 3000;
+ static unsigned int min_interval_us = 1000;
+@@ -121,6 +125,7 @@ static unsigned int task_min_kcyc = 1000;
+ 
+ static DEFINE_STATIC_KEY_FALSE(mvx_cpufreq_key);
+ static DEFINE_STATIC_KEY_FALSE(mvx_task_key);
++static DEFINE_STATIC_KEY_FALSE(mvx_hint_key);
+ 
+ struct mvx_src {
+ 	struct icc_path *path;
+@@ -138,6 +143,7 @@ struct mvx_cluster {
+ 	/* orders the sources' "want" updates with the counts they come from */
+ 	raw_spinlock_t eval_lock;
+ 	atomic_t nbound;		/* CPUs a fast policy finds memory-bound */
++	atomic_t nhinted;		/* CPUs running a hinted task */
+ 	unsigned int cur_khz;		/* last frequency set (cpu_frequency) */
+ 	unsigned int ref_khz;		/* the scheduler's reference frequency */
+ 	struct mvx_src src[MVX_NR_SRC];
+@@ -155,6 +161,7 @@ struct mvx_cpu {
+ 	bool offline;			/* going or gone offline: counts as nothing */
+ 	bool stale;			/* last_* are not a baseline (yet) */
+ 	bool bound;			/* counted in nbound */
++	bool hinted;			/* counted in nhinted */
+ 	u16 streak;			/* cpufreq: memory-bound ticks in a row */
+ 	bool cold;			/* task: the interval began at a switch-in */
+ 	int cluster;
+@@ -224,7 +231,7 @@ void mvx_changed(struct mvx *x)
+ 		mod_delayed_work(system_freezable_wq, &x->maint, 0);
+ }
+ 
+-static void mvx_poke(void)
++void mvx_poke(void)
+ {
+ 	mutex_lock(&mvx_active_lock);
+ 	mvx_changed(mvx_active);
+@@ -423,6 +430,35 @@ static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
+ 	mvx_eval_fast(x, c);
+ }
+ 
++/* Any context: the cluster's hint request from its hinted CPUs and hint_kbps */
++static void mvx_eval_hint(struct mvx *x, struct mvx_cluster *c)
++{
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&c->eval_lock, flags);
++	mvx_src_want(x, &c->src[MVX_SRC_HINT], atomic_read(&c->nhinted) > 0 ? mvx_hint_kbps() : 0,
++		     mvx_now());
++	raw_spin_unlock_irqrestore(&c->eval_lock, flags);
++}
++
++/* hint=1: on the CPU itself, interrupts off */
++static void mvx_cpu_set_hinted(struct mvx *x, struct mvx_cpu *pc, bool hinted)
++{
++	struct mvx_cluster *c;
++
++	if (pc->offline)
++		hinted = false;
++	if (pc->hinted == hinted || pc->cluster < 0)
++		return;
++	pc->hinted = hinted;
++	c = &x->cl[pc->cluster];
++	if (hinted)
++		atomic_inc(&c->nhinted);
++	else
++		atomic_dec(&c->nhinted);
++	mvx_eval_hint(x, c);
++}
++
+ /* Counter values on this CPU; interrupts off */
+ static int mvx_read(struct mvx_cpu *pc, u64 *cyc, u64 *miss)
+ {
+@@ -591,6 +627,8 @@ static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
+ 		/* a known memory-bound task asks at once, wherever it runs now */
+ 		mvx_cpu_set_bound(x, pc, mvx_task_bound(x, next));
+ 	}
++	if (static_branch_unlikely(&mvx_hint_key))
++		mvx_cpu_set_hinted(x, pc, mvx_hint_task(next));
+ }
+ 
+ static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
+@@ -947,7 +985,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
+ 		p |= MVX_P_FREQ;
+ 	if (armed & MVX_CPUFREQ)
+ 		p |= MVX_P_IDLE;
+-	if (armed & MVX_TASK)
++	if (armed & (MVX_TASK | MVX_HINT))
+ 		p |= MVX_P_SWITCH;
+ 	return p;
+ }
+@@ -961,6 +999,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+ 		static_branch_disable(&mvx_cpufreq_key);
+ 	if (off & MVX_TASK)
+ 		static_branch_disable(&mvx_task_key);
++	if (off & MVX_HINT) {
++		static_branch_disable(&mvx_hint_key);
++		mvx_hint_refresh(false);
++	}
+ 	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
+ 		if (!(need & i))
+ 			mvx_probe_off(x, i);
+@@ -987,6 +1029,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+ 			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
+ 		}
+ 	}
++	if (off & MVX_HINT) {
++		for_each_possible_cpu(cpu)
++			per_cpu_ptr(x->cpu, cpu)->hinted = false;
++		for (i = 0; i < x->n_cl; i++) {
++			struct mvx_src *v = &x->cl[i].src[MVX_SRC_HINT];
++
++			atomic_set(&x->cl[i].nhinted, 0);
++			atomic_set(&v->want, 0);
++			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
++		}
++	}
+ 	cpus_read_unlock();
+ 	WRITE_ONCE(x->armed, keep);
+ 	mvx_kick_worker(x);
+@@ -1021,6 +1074,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+ 		else
+ 			static_branch_enable(&mvx_task_key);
+ 	}
++	if (on & MVX_HINT) {
++		if (mvx_probe_on(x, MVX_P_SWITCH)) {
++			on &= ~MVX_HINT;
++		} else {
++			mvx_hint_refresh(true);
++			static_branch_enable(&mvx_hint_key);
++		}
++	}
+ 	/* no fast policy came up after all: take its common part down again */
+ 	if (fast && !(on & MVX_FAST)) {
+ 		mvx_probe_off(x, MVX_P_FREQ);
+@@ -1041,6 +1102,8 @@ static unsigned int mvx_settings(void)
+ 		w |= MVX_CPUFREQ;
+ 	if (t.mode == MEMVOTE_TASK)
+ 		w |= MVX_TASK;
++	if (mvx_hint_enabled())
++		w |= MVX_HINT;
+ 	return w;
+ }
+ 
+@@ -1078,6 +1141,15 @@ static void mvx_reconfigure(struct mvx *x)
+ 	/* mpkc, task_tau_kcyc, task_min_kcyc may have changed */
+ 	if (x->armed & MVX_TASK)
+ 		mvx_refresh_task(x);
++	/* hinted cgroups that appeared, or were removed and created again */
++	if (x->armed & MVX_HINT) {
++		unsigned int i;
++
++		mvx_hint_refresh(true);
++		/* hint_kbps may have changed: CPUs that stay hinted do not ask again */
++		for (i = 0; i < x->n_cl; i++)
++			mvx_eval_hint(x, &x->cl[i]);
++	}
+ }
+ 
+ static void mvx_maint(struct work_struct *work)
+@@ -1130,6 +1202,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
+ 	pc->offline = true;
+ 	WRITE_ONCE(pc->ev_dead, true);
+ 	mvx_cpu_set_bound(x, pc, false);
++	mvx_cpu_set_hinted(x, pc, false);
+ 	local_irq_restore(flags);
+ 	return 0;
+ }
+@@ -1168,9 +1241,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+ 		spin_unlock_irqrestore(&x->stat_lock, flags);
+ 
+ 		n += sysfs_emit_at(buf, n,
+-				   "cluster%u cpus %*pbl khz %u ref_khz %u nbound %d kbps %u slot_writes %llu ms_voted %llu auto_kbps %u\n",
++				   "cluster%u cpus %*pbl khz %u ref_khz %u nbound %d nhinted %d kbps %u slot_writes %llu ms_voted %llu auto_kbps %u\n",
+ 				   i, cpumask_pr_args(&c->cpus), READ_ONCE(c->cur_khz),
+-				   READ_ONCE(c->ref_khz), atomic_read(&c->nbound), agg, agg_changes,
++				   READ_ONCE(c->ref_khz), atomic_read(&c->nbound),
++				   atomic_read(&c->nhinted), agg, agg_changes,
+ 				   div_u64(agg_ns, NSEC_PER_MSEC), auto_kbps);
+ 		for (s = 0; s < MVX_NR_SRC; s++) {
+ 			struct mvx_src *v = &c->src[s];
+@@ -1414,6 +1488,7 @@ void mvx_module_exit(void)
+ 
+ 	if (mvx_hp_state > 0)
+ 		cpuhp_remove_multi_state(mvx_hp_state);
++	mvx_hint_exit();
+ 	map = rcu_dereference_protected(mvx_freq_map, true);
+ 	RCU_INIT_POINTER(mvx_freq_map, NULL);
+ 	kfree(map);
+diff --git a/drivers/soc/apple/cpu-memvote-hint.c b/drivers/soc/apple/cpu-memvote-hint.c
+new file mode 100644
+index 000000000..f59d59e07
+--- /dev/null
++++ b/drivers/soc/apple/cpu-memvote-hint.c
+@@ -0,0 +1,344 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple SoC CPU cluster memory-bandwidth votes: user-space hints
++ *
++ * With hint=1, a cluster asks for hint_kbps while it runs a task that user
++ * space marked memory-bound, in any mode, from the moment the task is
++ * switched in (no PMU gate: like uclamp, the hint is the owner's word), and
++ * drops the request hold_ms after the last such task stopped running there.
++ * Two ways to mark tasks:
++ *
++ * - a process: write its PID to hint_pid ("-PID" clears). Every thread of it
++ *   gets task_struct::mem_demand.hint; threads and children created later
++ *   inherit it (fork copies it), exec keeps it. A wrapper can mark itself
++ *   and exec the real program.
++ * - a cgroup (v2): write "+/path" to hint_cgroups ("-/path" removes it,
++ *   "clear" removes all): tasks in that cgroup or below it. Paths are
++ *   relative to the cgroup2 root and are resolved again every second, so a
++ *   cgroup that does not exist yet, or is removed and created again (a
++ *   systemd unit or slice restarting), gets the hint when it appears. For
++ *   systemd, register a slice once ("+/membound.slice", e.g. from
++ *   modprobe.d) and give units Slice=membound.slice.
++ *
++ * Both take effect at the next context switch of the task. A cgroup
++ * interface file, a sched_setattr() flag or a prctl() would need core
++ * scheduler and UAPI changes for what is, so far, one driver's policy; the
++ * per-task bit (SCHED_MEM_DEMAND) is the only core change, and it gives
++ * inheritance across fork for free.
++ */
++
++#include <linux/cgroup.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/moduleparam.h>
++#include <linux/mutex.h>
++#include <linux/pid.h>
++#include <linux/rcupdate.h>
++#include <linux/sched.h>
++#include <linux/sched/signal.h>
++#include <linux/sched/task.h>
++#include <linux/slab.h>
++#include <linux/static_key.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++
++#include "cpu-memvote.h"
++
++#define MVX_HINT_MAX_CG		16
++#define MVX_HINT_PATH_MAX	256
++
++static bool hint;
++static unsigned int hint_kbps = 200000000;
++
++struct mvx_hint_cg {
++	char path[MVX_HINT_PATH_MAX];
++	struct cgroup *cg;		/* NULL while the path does not resolve */
++};
++
++/* The cgroups the switch probe checks, published by RCU */
++struct mvx_cgset {
++	struct rcu_head rcu;
++	unsigned int n;
++	struct cgroup *cg[MVX_HINT_MAX_CG];
++};
++
++static DEFINE_MUTEX(mvx_cg_lock);
++static struct mvx_hint_cg mvx_cgs[MVX_HINT_MAX_CG];
++static unsigned int mvx_ncg;
++static struct mvx_cgset __rcu *mvx_cgset;
++static bool mvx_cg_armed;
++static DEFINE_STATIC_KEY_FALSE(mvx_hint_cg_key);
++
++static int mvx_hint_set(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_bool(val, kp);
++
++	if (!ret)
++		mvx_poke();
++	return ret;
++}
++
++static const struct kernel_param_ops mvx_hint_ops = {
++	.set = mvx_hint_set,
++	.get = param_get_bool,
++};
++
++module_param_cb(hint, &mvx_hint_ops, &hint, 0644);
++MODULE_PARM_DESC(hint, "a cluster running a task marked memory-bound (hint_pid, hint_cgroups) asks for hint_kbps");
++module_param(hint_kbps, uint, 0644);
++MODULE_PARM_DESC(hint_kbps, "bandwidth a cluster running a hinted task requests (kB/s)");
++
++bool mvx_hint_enabled(void)
++{
++	return READ_ONCE(hint);
++}
++
++u32 mvx_hint_kbps(void)
++{
++	return READ_ONCE(hint_kbps);
++}
++
++/* Context switch (runqueue lock held, interrupts off): is @p hinted? */
++bool mvx_hint_task(struct task_struct *p)
++{
++	const struct mvx_cgset *set;
++	unsigned int i;
++	bool ret = false;
++
++	if (is_idle_task(p))
++		return false;
++	if (READ_ONCE(p->mem_demand.hint))
++		return true;
++	if (!static_branch_unlikely(&mvx_hint_cg_key))
++		return false;
++	rcu_read_lock();
++	set = rcu_dereference(mvx_cgset);
++	for (i = 0; set && i < set->n && !ret; i++)
++		ret = task_under_cgroup_hierarchy(p, set->cg[i]);
++	rcu_read_unlock();
++	return ret;
++}
++
++/* mvx_cg_lock held: publish the resolved cgroups, then drop @old ones */
++static void mvx_cg_publish(struct cgroup **old, unsigned int n_old)
++{
++	struct mvx_cgset *set, *prev;
++	unsigned int i;
++
++	set = kzalloc_obj(*set);
++	if (set) {
++		for (i = 0; i < mvx_ncg; i++)
++			if (mvx_cgs[i].cg)
++				set->cg[set->n++] = mvx_cgs[i].cg;
++		if (!set->n) {
++			kfree(set);
++			set = NULL;
++		}
++	}
++	/*
++	 * Without memory for the new set, publish none (hints by cgroup pause)
++	 * rather than one that may name cgroups about to be put.
++	 */
++	prev = rcu_replace_pointer(mvx_cgset, set, lockdep_is_held(&mvx_cg_lock));
++	if (mvx_cg_armed && set)
++		static_branch_enable(&mvx_hint_cg_key);
++	else
++		static_branch_disable(&mvx_hint_cg_key);
++	synchronize_rcu();
++	kfree(prev);
++	for (i = 0; i < n_old; i++)
++		if (old[i])
++			cgroup_put(old[i]);
++}
++
++/*
++ * Resolve the paths whose cgroup is missing or gone (maintenance work, every
++ * second while hints are armed), and switch the cgroup check on or off.
++ */
++void mvx_hint_refresh(bool armed)
++{
++	struct cgroup *old[MVX_HINT_MAX_CG];
++	unsigned int i, n_old = 0;
++	bool changed;
++
++	mutex_lock(&mvx_cg_lock);
++	changed = armed != mvx_cg_armed;
++	mvx_cg_armed = armed;
++	for (i = 0; armed && i < mvx_ncg; i++) {
++		struct mvx_hint_cg *e = &mvx_cgs[i];
++		struct cgroup *cg;
++
++		if (e->cg && (e->cg->self.flags & CSS_ONLINE))
++			continue;
++		cg = cgroup_get_from_path(e->path);
++		if (IS_ERR(cg))
++			cg = NULL;
++		if (cg == e->cg) {
++			if (cg)
++				cgroup_put(cg);
++			continue;
++		}
++		old[n_old++] = e->cg;
++		e->cg = cg;
++		changed = true;
++	}
++	if (changed)
++		mvx_cg_publish(old, n_old);
++	mutex_unlock(&mvx_cg_lock);
++}
++
++/* mvx_cg_lock held */
++static int mvx_cg_find(const char *path)
++{
++	unsigned int i;
++
++	for (i = 0; i < mvx_ncg; i++)
++		if (!strcmp(mvx_cgs[i].path, path))
++			return i;
++	return -1;
++}
++
++/* mvx_cg_lock held; returns the cgroup the caller must put once unpublished */
++static struct cgroup *mvx_cg_del(unsigned int i)
++{
++	struct cgroup *cg = mvx_cgs[i].cg;
++
++	mvx_cgs[i] = mvx_cgs[--mvx_ncg];
++	memset(&mvx_cgs[mvx_ncg], 0, sizeof(mvx_cgs[mvx_ncg]));
++	return cg;
++}
++
++/* "+/path", "/path", "-/path", "clear"; several separated by ',' or blanks */
++static int mvx_cgroups_set(const char *val, const struct kernel_param *kp)
++{
++	struct cgroup *old[MVX_HINT_MAX_CG];
++	unsigned int n_old = 0;
++	char *buf, *p, *tok;
++	int ret = 0;
++
++	buf = kstrdup(val, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	mutex_lock(&mvx_cg_lock);
++	p = buf;
++	while ((tok = strsep(&p, ", \t\n")) != NULL) {
++		bool del = false;
++		int i;
++
++		if (!*tok)
++			continue;
++		/*
++		 * A token removes at most mvx_ncg entries: if old[] might not hold
++		 * them, drop what was removed so far first.
++		 */
++		if (n_old && n_old + mvx_ncg >= MVX_HINT_MAX_CG) {
++			mvx_cg_publish(old, n_old);
++			n_old = 0;
++		}
++		if (!strcmp(tok, "clear")) {
++			while (mvx_ncg)
++				old[n_old++] = mvx_cg_del(0);
++			continue;
++		}
++		if (*tok == '+' || *tok == '-') {
++			del = *tok == '-';
++			tok++;
++		}
++		if (*tok != '/' || strlen(tok) >= MVX_HINT_PATH_MAX) {
++			ret = -EINVAL;
++			break;
++		}
++		i = mvx_cg_find(tok);
++		if (del) {
++			if (i >= 0)
++				old[n_old++] = mvx_cg_del(i);
++		} else if (i < 0) {
++			if (mvx_ncg == MVX_HINT_MAX_CG) {
++				ret = -ENOSPC;
++				break;
++			}
++			strscpy(mvx_cgs[mvx_ncg++].path, tok);
++		}
++	}
++	if (n_old)
++		mvx_cg_publish(old, n_old);
++	mutex_unlock(&mvx_cg_lock);
++	kfree(buf);
++	/* new paths are resolved by the maintenance work, now */
++	mvx_poke();
++	return ret;
++}
++
++static int mvx_cgroups_get(char *buf, const struct kernel_param *kp)
++{
++	unsigned int i;
++	int n = 0;
++
++	mutex_lock(&mvx_cg_lock);
++	for (i = 0; i < mvx_ncg; i++)
++		n += sysfs_emit_at(buf, n, "%s %s\n", mvx_cgs[i].path,
++				   mvx_cgs[i].cg ? "active" : "pending");
++	mutex_unlock(&mvx_cg_lock);
++	return n;
++}
++
++static const struct kernel_param_ops mvx_cgroups_ops = {
++	.set = mvx_cgroups_set,
++	.get = mvx_cgroups_get,
++};
++module_param_cb(hint_cgroups, &mvx_cgroups_ops, NULL, 0644);
++MODULE_PARM_DESC(hint_cgroups,
++		 "cgroup2 paths whose tasks are memory-bound: \"+/path\", \"-/path\", \"clear\"");
++
++/* "PID" marks every thread of the process, "-PID" clears them */
++static int mvx_pid_set(const char *val, const struct kernel_param *kp)
++{
++	struct task_struct *p, *t;
++	struct pid *pid;
++	bool on = true;
++	int nr, ret;
++
++	val = skip_spaces(val);
++	if (*val == '-') {
++		on = false;
++		val++;
++	}
++	ret = kstrtoint(val, 0, &nr);
++	if (ret)
++		return ret;
++	if (nr <= 0)
++		return -EINVAL;
++	pid = find_get_pid(nr);
++	if (!pid)
++		return -ESRCH;
++	p = get_pid_task(pid, PIDTYPE_PID);
++	put_pid(pid);
++	if (!p)
++		return -ESRCH;
++	rcu_read_lock();
++	for_each_thread(p, t)
++		WRITE_ONCE(t->mem_demand.hint, on);
++	rcu_read_unlock();
++	put_task_struct(p);
++	return 0;
++}
++
++static const struct kernel_param_ops mvx_pid_ops = {
++	.set = mvx_pid_set,
++};
++module_param_cb(hint_pid, &mvx_pid_ops, NULL, 0200);
++MODULE_PARM_DESC(hint_pid, "write a PID to mark that process memory-bound, -PID to clear it");
++
++/* Module exit: drop the cgroups */
++void mvx_hint_exit(void)
++{
++	struct cgroup *old[MVX_HINT_MAX_CG];
++	unsigned int n_old = 0;
++
++	mutex_lock(&mvx_cg_lock);
++	mvx_cg_armed = false;
++	while (mvx_ncg)
++		old[n_old++] = mvx_cg_del(0);
++	mvx_cg_publish(old, n_old);
++	mutex_unlock(&mvx_cg_lock);
++}
+diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
+index d01525b36..5b7168436 100644
+--- a/drivers/soc/apple/cpu-memvote.c
++++ b/drivers/soc/apple/cpu-memvote.c
+@@ -20,8 +20,9 @@
+  * (always request), for A/B measurements. mode=cpufreq and mode=task hand
+  * the requests to the event-driven engine in cpu-memvote-engine.c (decided
+  * at each frequency change and every ~1 ms of CPU time, or following each
+- * task's own memory intensity). The engine has its own requests per
+- * cluster; the interconnect provider keeps the largest.
++ * task's own memory intensity). The engine also takes user-space hints
++ * (hint=1, in any mode). It has its own requests per cluster; the
++ * interconnect provider keeps the largest.
+  *
+  * The interconnect provider registers this device when it has the CPU
+  * clusters' nodes (t6000/t6001/t6002). Clusters come from the device tree's
+diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
+index 440e9ddca..28501871f 100644
+--- a/drivers/soc/apple/cpu-memvote.h
++++ b/drivers/soc/apple/cpu-memvote.h
+@@ -50,4 +50,14 @@ void mvx_changed(struct mvx *x);
+ void mvx_module_init(void);
+ void mvx_module_exit(void);
+ 
++/* Engine internals shared with cpu-memvote-hint.c */
++struct task_struct;
++
++void mvx_poke(void);
++bool mvx_hint_enabled(void);
++u32 mvx_hint_kbps(void);
++bool mvx_hint_task(struct task_struct *p);
++void mvx_hint_refresh(bool armed);
++void mvx_hint_exit(void);
++
+ #endif /* _APPLE_CPU_MEMVOTE_H_ */

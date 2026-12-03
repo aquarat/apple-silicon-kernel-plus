@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# memvote-hint -- command [args...]
+# Mark this process memory-bound for apple-cpu-memvote (hint=1 must be set)
+# and run the command in it: exec keeps the mark, and the command's threads
+# and children inherit it. Needs root (the parameter is root-only).
+set -e
+[ "${1:-}" = "--" ] && shift
+[ $# -gt 0 ] || { echo "usage: memvote-hint -- command [args...]" >&2; exit 2; }
+echo $$ > /sys/module/apple_cpu_memvote/parameters/hint_pid
+exec "$@"

@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:05:45 +0000
+Subject: [PATCH] perf/core: Export perf_event_read_local()
+
+perf_event_read_local() reads a CPU-bound or current-task kernel
+counter without an IPI and from any context, NMI included; BPF uses it
+from tracepoints and from overflow handlers. A module that keeps
+per-CPU counters (perf_event_create_kernel_counter()) can only read
+them with perf_event_read_value(), which may send an IPI and sleeps on
+the event's child mutex, so it cannot read its own CPU's counters at a
+context switch or in another counter's overflow handler.
+
+Export it. The Apple CPU memory-bandwidth vote driver reads L1D misses
+and active cycles on the local CPU when a task is switched out and on a
+cycle-counter overflow, to attribute them to the task that ran.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ kernel/events/core.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/kernel/events/core.c b/kernel/events/core.c
+index c4217c996..a7a28acc8 100644
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -4966,6 +4966,7 @@ int perf_event_read_local(struct perf_event *event, u64 *value,
+ 
+ 	return ret;
+ }
++EXPORT_SYMBOL_GPL(perf_event_read_local);
+ 
+ static int perf_event_read(struct perf_event *event, bool group)
+ {

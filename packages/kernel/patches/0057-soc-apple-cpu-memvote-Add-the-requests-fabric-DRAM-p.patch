@@ -1,0 +1,758 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:25:19 +0000
+Subject: [PATCH] soc: apple: cpu-memvote: Add the requests' fabric/DRAM power
+ to the energy model
+
+Energy-aware scheduling weighs CPU power only, but on an M1 Pro/Max with
+the PMP running a cluster's bandwidth request costs fabric and DRAM
+power too: about 2.4 W for the top step (fabric 3 and DRAM controller 3)
+under compute-bound load on an M1 Max. Since every policy here asks
+only at higher frequencies, EAS should see that running a cluster fast
+can cost that much more than running it, or another one, slowly.
+
+With em=1 the driver adds, per performance state of each cluster's
+energy model, the power of the request at that state, through the
+runtime EM API (em_table_alloc(), em_dev_compute_costs(),
+em_dev_update_perf_domain()):
+
+- em_model=static (default): the request the active mode would make at
+  that frequency if the cluster were memory-bound (nothing below
+  freq_pct or the lowest freq_map entry; everywhere in mode=force;
+  nothing in mode=off). It does not change with the load, so it cannot
+  make tasks chase each other between clusters, but it charges
+  compute-bound work too.
+- em_model=live: the same states, but only while the cluster holds a
+  request, with the power of the request it holds. Closer to what is
+  paid, but a cluster with a request looks dearer, so EAS may move work,
+  the memory-bound task included, away from it; em_interval_ms (200)
+  limits how often a cluster's model is rewritten.
+
+em_power ("kbps:mW,...", up to 8 steps) is the power of a request up to
+kbps for the whole cluster, spread over its CPUs (the EM is per CPU,
+in microwatts). The default is 600/1200/2400 mW for requests up to
+64/128 GB/s and above: 2400 is the measurement above, 600 and 1200 are
+placeholders until the lower steps are measured. Hints are not modelled.
+
+A state's share is in proportion to its performance (the power at full
+performance, scaled), so every state that pays gets the same cost
+increment and the order of the states' costs is kept. That matters:
+em_dev_update_perf_domain() marks inefficient frequencies in cpufreq,
+and nothing ever clears such a mark, so a share that made a state
+inefficient would change schedutil's frequency choice for good. An
+update that would still add an inefficient state (other em_power or
+freq_map shapes, rounding) is refused with a warning; the copied
+states' stale inefficiency flags are cleared before the costs are
+computed.
+
+The model is rebuilt from the current table each time, so performance
+values, and a base power the EM core changed meanwhile (its capacity
+update), are kept; only states whose share changed cause an update.
+This read-modify-write is not serialised with the EM core's own
+updates (its mutex is private), so a concurrent capacity update can be
+lost until the next one. em=0, removal and shutdown write the base
+powers back (retried once; a failure is logged). Only energy models in
+microwatts are touched. vote_stats counts the updates (vote_stats_reset
+clears the count with the rest).
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/soc/apple/Kconfig              |   4 +-
+ drivers/soc/apple/Makefile             |   1 +
+ drivers/soc/apple/cpu-memvote-em.c     | 427 +++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote-engine.c |  86 ++++-
+ drivers/soc/apple/cpu-memvote.c        |   5 +-
+ drivers/soc/apple/cpu-memvote.h        |  28 ++
+ 6 files changed, 545 insertions(+), 6 deletions(-)
+ create mode 100644 drivers/soc/apple/cpu-memvote-em.c
+
+diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
+index cfe1f45a3..38e1be772 100644
+--- a/drivers/soc/apple/Kconfig
++++ b/drivers/soc/apple/Kconfig
+@@ -143,7 +143,9 @@ config APPLE_CPU_MEMVOTE
+ 	  The policy is chosen at run time (module parameter "mode"): sampled
+ 	  every 10 ms (the default), decided with the CPU frequency and
+ 	  every ~1 ms of CPU time, or following each task's own memory
+-	  intensity. User space can mark processes and cgroups memory-bound.
++	  intensity. User space can mark processes and cgroups memory-bound,
++	  and the fabric and DRAM power of the requests can be added to the
++	  CPU energy model.
+ 
+ endmenu
+ 
+diff --git a/drivers/soc/apple/Makefile b/drivers/soc/apple/Makefile
+index a2c97e3f1..347dff004 100644
+--- a/drivers/soc/apple/Makefile
++++ b/drivers/soc/apple/Makefile
+@@ -29,3 +29,4 @@ obj-$(CONFIG_APPLE_PMP) += pmp.o
+ obj-$(CONFIG_APPLE_CPU_MEMVOTE) += apple-cpu-memvote.o
+ apple-cpu-memvote-y = cpu-memvote.o
+ apple-cpu-memvote-y += cpu-memvote-engine.o cpu-memvote-hint.o
++apple-cpu-memvote-$(CONFIG_ENERGY_MODEL) += cpu-memvote-em.o
+diff --git a/drivers/soc/apple/cpu-memvote-em.c b/drivers/soc/apple/cpu-memvote-em.c
+new file mode 100644
+index 000000000..38429fe0b
+--- /dev/null
++++ b/drivers/soc/apple/cpu-memvote-em.c
+@@ -0,0 +1,427 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/*
++ * Apple SoC CPU cluster memory-bandwidth votes: the energy model
++ *
++ * Energy-aware scheduling (EAS) weighs CPU power only, but a cluster's
++ * bandwidth request costs fabric and DRAM power too (about 2.4 W for the
++ * top step on an M1 Max under compute load). With em=1, the power a
++ * cluster's request costs at a frequency is added to that cluster's energy
++ * model, through the runtime EM API (em_dev_update_perf_domain()), so EAS
++ * can weigh "slow core, no request" against "fast core with a request":
++ *
++ * - em_model=static (default): at each performance state, the power of the
++ *   request the active policy would make there if the cluster were
++ *   memory-bound (nothing below freq_pct or the lowest freq_map entry, the
++ *   force request everywhere in mode=force, nothing in mode=off). It does
++ *   not change with the load, so it cannot make tasks chase each other
++ *   between clusters, but it charges compute-bound work too.
++ * - em_model=live: the same states, but only while the cluster holds a
++ *   request, with the power of the request it holds. Closer to what is
++ *   paid, but a cluster with a request looks dearer, so EAS may move work
++ *   (including the memory-bound task) away from it; em_interval_ms limits
++ *   how often a cluster's model changes.
++ *
++ * The power per request is em_power, "kbps:mW,...": a request up to kbps
++ * costs mW for the whole cluster, spread over its CPUs (the EM is per CPU)
++ * and charged in proportion to a state's performance, i.e. to the work done
++ * at it: every state that pays gets the same cost increment, so the states'
++ * efficiency order is kept (cpufreq never forgets an inefficient
++ * frequency; an update that would add one is refused). The defaults are
++ * placeholders except the top step (see em_power). Hints are not modelled
++ * (they follow tasks, not frequencies).
++ *
++ * Another writer of the energy model (the EM core's own capacity update)
++ * is respected: a state whose power is not what this driver last wrote is
++ * taken as the new base. em=0 restores the base powers.
++ */
++
++#include <linux/cpu.h>
++#include <linux/cpufreq.h>
++#include <linux/cpumask.h>
++#include <linux/energy_model.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/moduleparam.h>
++#include <linux/mutex.h>
++#include <linux/rcupdate.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++
++#include "cpu-memvote.h"
++
++#define MVX_EM_STEPS	8
++
++static bool em;
++static bool em_live;
++static unsigned int em_interval_ms = 200;
++
++/*
++ * Power of a cluster's request, by bandwidth step. 2400 mW for the top step
++ * (fabric 3 + DRAM controller 3, the provider's step above 128 GB/s) is
++ * measured: system power with one cluster's request held under sha256 on
++ * 10 threads, M1 Max. The lower steps are PLACEHOLDERS until measured.
++ */
++static struct {
++	unsigned int n;
++	u32 kbps[MVX_EM_STEPS];
++	u32 mw[MVX_EM_STEPS];
++} mvx_em_steps = {
++	.n = 3,
++	.kbps = { 64000000, 128000000, U32_MAX },
++	.mw = { 600, 1200, 2400 },
++};
++
++struct mvx_em_pd {
++	struct em_perf_domain *pd;
++	struct device *dev;
++	unsigned int nr, ncpus;
++	unsigned long *base;		/* uW per CPU without the request's share */
++	unsigned long *added;		/* the share in place */
++	unsigned long *next;		/* the share being written */
++	bool *ineff;			/* states inefficient before em=1 */
++	unsigned long last;		/* jiffies of the last update */
++};
++
++static DEFINE_MUTEX(mvx_em_lock);	/* the steps table and everything below */
++static struct mvx_em_pd mvx_em[MVX_MAX_CLUSTERS];
++static struct mvx *mvx_em_x;		/* the engine, while armed */
++static u64 mvx_em_updates;
++static void mvx_em_work_fn(struct work_struct *work);
++static DECLARE_DELAYED_WORK(mvx_em_work, mvx_em_work_fn);
++
++static int mvx_em_set_bool(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_bool(val, kp);
++
++	if (!ret)
++		mvx_poke();
++	return ret;
++}
++
++static const struct kernel_param_ops mvx_em_bool_ops = {
++	.set = mvx_em_set_bool,
++	.get = param_get_bool,
++};
++
++module_param_cb(em, &mvx_em_bool_ops, &em, 0644);
++MODULE_PARM_DESC(em, "add the fabric/DRAM power of the clusters' requests to the CPU energy model");
++
++static int mvx_em_model_set(const char *val, const struct kernel_param *kp)
++{
++	if (sysfs_streq(val, "live"))
++		WRITE_ONCE(em_live, true);
++	else if (sysfs_streq(val, "static"))
++		WRITE_ONCE(em_live, false);
++	else
++		return -EINVAL;
++	mvx_poke();
++	return 0;
++}
++
++static int mvx_em_model_get(char *buf, const struct kernel_param *kp)
++{
++	return sysfs_emit(buf, "%s\n", READ_ONCE(em_live) ? "live" : "static");
++}
++
++static const struct kernel_param_ops mvx_em_model_ops = {
++	.set = mvx_em_model_set,
++	.get = mvx_em_model_get,
++};
++module_param_cb(em_model, &mvx_em_model_ops, NULL, 0644);
++MODULE_PARM_DESC(em_model, "static (power of the request the policy would make at each frequency) or live (only while held)");
++module_param(em_interval_ms, uint, 0644);
++MODULE_PARM_DESC(em_interval_ms, "at least this long between two energy-model updates of a cluster");
++
++/* "kbps:mW,..." ascending */
++static int mvx_em_power_set(const char *val, const struct kernel_param *kp)
++{
++	u32 kbps[MVX_EM_STEPS], mw[MVX_EM_STEPS];
++	unsigned int n = 0, i;
++	char *buf, *p, *tok;
++	int ret = 0;
++
++	buf = kstrdup(val, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	p = strim(buf);
++	while ((tok = strsep(&p, ", ")) != NULL) {
++		if (!*tok)
++			continue;
++		if (n == MVX_EM_STEPS || sscanf(tok, "%u:%u", &kbps[n], &mw[n]) != 2 ||
++		    !kbps[n] || (n && kbps[n] <= kbps[n - 1])) {
++			ret = -EINVAL;
++			break;
++		}
++		n++;
++	}
++	kfree(buf);
++	if (ret)
++		return ret;
++	mutex_lock(&mvx_em_lock);
++	mvx_em_steps.n = n;
++	for (i = 0; i < n; i++) {
++		mvx_em_steps.kbps[i] = kbps[i];
++		mvx_em_steps.mw[i] = mw[i];
++	}
++	mutex_unlock(&mvx_em_lock);
++	mvx_poke();
++	return 0;
++}
++
++static int mvx_em_power_get(char *buf, const struct kernel_param *kp)
++{
++	unsigned int i;
++	int n = 0;
++
++	mutex_lock(&mvx_em_lock);
++	for (i = 0; i < mvx_em_steps.n; i++)
++		n += sysfs_emit_at(buf, n, "%s%u:%u", i ? "," : "", mvx_em_steps.kbps[i],
++				   mvx_em_steps.mw[i]);
++	mutex_unlock(&mvx_em_lock);
++	n += sysfs_emit_at(buf, n, "\n");
++	return n;
++}
++
++static const struct kernel_param_ops mvx_em_power_ops = {
++	.set = mvx_em_power_set,
++	.get = mvx_em_power_get,
++};
++module_param_cb(em_power, &mvx_em_power_ops, NULL, 0644);
++MODULE_PARM_DESC(em_power,
++		 "\"kbps:mW,...\": a cluster's request up to kbps costs mW (default 64000000:600,128000000:1200,4294967295:2400; 600 and 1200 are placeholders)");
++
++bool mvx_em_enabled(void)
++{
++	return READ_ONCE(em);
++}
++
++/* mvx_em_lock held */
++static u32 mvx_em_mw(u32 kbps)
++{
++	unsigned int i;
++
++	if (!kbps || !mvx_em_steps.n)
++		return 0;
++	for (i = 0; i < mvx_em_steps.n - 1 && kbps > mvx_em_steps.kbps[i]; i++)
++		;
++	return mvx_em_steps.mw[i];
++}
++
++/*
++ * mvx_em_lock held: write cluster @i's model, with the request's share
++ * (restore: without it). The table is rebuilt from the current one, so the
++ * performance values (and a base power the EM core changed) are kept.
++ */
++static bool mvx_em_update(struct mvx *x, unsigned int i, bool restore)
++{
++	struct mvx_em_pd *e = &mvx_em[i];
++	struct em_perf_table *table;
++	struct em_perf_state *cur;
++	u32 held = restore ? 0 : mvx_cluster_kbps(x, i);
++	bool live = READ_ONCE(em_live), changed = false;
++	unsigned long perf_max;
++	unsigned int s;
++	int ret;
++
++	if (!e->pd)
++		return true;
++	table = em_table_alloc(e->pd);
++	if (!table)
++		return false;
++	rcu_read_lock();
++	cur = em_perf_state_from_pd(e->pd);
++	memcpy(table->state, cur, e->nr * sizeof(*cur));
++	rcu_read_unlock();
++	perf_max = max(table->state[e->nr - 1].performance, 1UL);
++
++	for (s = 0; s < e->nr; s++) {
++		struct em_perf_state *ps = &table->state[s];
++		u32 kbps = 0;
++
++		/* someone else wrote this state: that is the new base */
++		if (ps->power != e->base[s] + e->added[s]) {
++			e->base[s] = ps->power;
++			e->added[s] = 0;
++			changed = true;
++		}
++		if (!restore) {
++			kbps = mvx_policy_kbps(x, i, ps->frequency);
++			if (live)
++				kbps = min(kbps, held);
++		}
++		/*
++		 * The request's power per CPU, in proportion to the state's
++		 * performance: every state that pays it gets the same cost
++		 * increment (cost = 10 * power / performance), so the order of
++		 * the states' costs, and with it their efficiency, is kept.
++		 */
++		e->next[s] = div64_u64((u64)mvx_em_mw(kbps) * 1000 * ps->performance,
++				       (u64)max(e->ncpus, 1U) * perf_max);
++		if (e->next[s] != e->added[s])
++			changed = true;
++		ps->power = e->base[s] + e->next[s];
++		/* em_compute_costs() only ever sets the flag */
++		ps->flags &= ~EM_PERF_STATE_INEFFICIENT;
++	}
++	if (!changed) {
++		em_table_free(table);
++		return true;
++	}
++	ret = em_dev_compute_costs(e->dev, table->state, e->nr);
++	/*
++	 * cpufreq's inefficient-frequency marks are never cleared again
++	 * (em_cpufreq_update_efficiencies()): never make a state inefficient
++	 * that was not.
++	 */
++	for (s = 0; !ret && s < e->nr; s++)
++		if ((table->state[s].flags & EM_PERF_STATE_INEFFICIENT) && !e->ineff[s])
++			ret = -ERANGE;
++	if (!ret)
++		ret = em_dev_update_perf_domain(e->dev, table);
++	em_table_free(table);
++	if (ret) {
++		if (ret == -ERANGE)
++			pr_warn_once("apple-cpu-memvote: em_power would make CPU performance states inefficient: not applied\n");
++		return false;
++	}
++	memcpy(e->added, e->next, e->nr * sizeof(*e->added));
++	e->last = jiffies;
++	mvx_em_updates++;
++	return true;
++}
++
++static void mvx_em_work_fn(struct work_struct *work)
++{
++	unsigned long interval = msecs_to_jiffies(READ_ONCE(em_interval_ms)), wait = 0;
++	unsigned int i;
++
++	mutex_lock(&mvx_em_lock);
++	for (i = 0; mvx_em_x && i < mvx_nr_clusters(mvx_em_x); i++) {
++		struct mvx_em_pd *e = &mvx_em[i];
++
++		if (!e->pd)
++			continue;
++		if (e->last && time_before(jiffies, e->last + interval)) {
++			wait = max(wait, e->last + interval - jiffies);
++			continue;
++		}
++		mvx_em_update(mvx_em_x, i, false);
++	}
++	mutex_unlock(&mvx_em_lock);
++	if (wait)
++		queue_delayed_work(system_freezable_wq, &mvx_em_work, wait);
++}
++
++/* A cluster's request changed (process context) */
++void mvx_em_vote_changed(void)
++{
++	if (READ_ONCE(em_live) && READ_ONCE(mvx_em_x))
++		mod_delayed_work(system_freezable_wq, &mvx_em_work, 0);
++}
++
++/* Settings may have changed: bring the models up to date (no-op if equal) */
++void mvx_em_refresh(void)
++{
++	if (READ_ONCE(mvx_em_x))
++		mod_delayed_work(system_freezable_wq, &mvx_em_work, 0);
++}
++
++static void mvx_em_free(struct mvx_em_pd *e)
++{
++	kfree(e->base);
++	kfree(e->added);
++	kfree(e->next);
++	kfree(e->ineff);
++	memset(e, 0, sizeof(*e));
++}
++
++void mvx_em_arm(struct mvx *x)
++{
++	unsigned int i, j, n = 0;
++
++	mutex_lock(&mvx_em_lock);
++	for (i = 0; i < mvx_nr_clusters(x) && i < MVX_MAX_CLUSTERS; i++) {
++		unsigned int cpu = mvx_cluster_cpu(x, i), s;
++		struct mvx_em_pd *e = &mvx_em[i];
++		struct em_perf_state *cur;
++		struct em_perf_domain *pd;
++		bool dup = false;
++
++		pd = cpu < nr_cpu_ids ? em_cpu_get(cpu) : NULL;
++		if (!pd || !(pd->flags & EM_PERF_DOMAIN_MICROWATTS) || em_is_artificial(pd))
++			continue;
++		for (j = 0; j < i; j++)
++			dup |= mvx_em[j].pd == pd;
++		if (dup)
++			continue;
++		e->dev = get_cpu_device(cpu);
++		e->nr = pd->nr_perf_states;
++		e->ncpus = cpumask_weight(em_span_cpus(pd));
++		e->base = kcalloc(e->nr, sizeof(*e->base), GFP_KERNEL);
++		e->added = kcalloc(e->nr, sizeof(*e->added), GFP_KERNEL);
++		e->next = kcalloc(e->nr, sizeof(*e->next), GFP_KERNEL);
++		e->ineff = kcalloc(e->nr, sizeof(*e->ineff), GFP_KERNEL);
++		if (!e->dev || !e->base || !e->added || !e->next || !e->ineff) {
++			mvx_em_free(e);
++			continue;
++		}
++		rcu_read_lock();
++		cur = em_perf_state_from_pd(pd);
++		for (s = 0; s < e->nr; s++) {
++			e->base[s] = cur[s].power;
++			e->ineff[s] = cur[s].flags & EM_PERF_STATE_INEFFICIENT;
++		}
++		rcu_read_unlock();
++		e->pd = pd;
++		n++;
++	}
++	WRITE_ONCE(mvx_em_x, n ? x : NULL);
++	mutex_unlock(&mvx_em_lock);
++	if (!n)
++		pr_warn_once("apple-cpu-memvote: no CPU energy model in microwatts: em=1 does nothing\n");
++	mvx_em_refresh();
++}
++
++void mvx_em_disarm(struct mvx *x)
++{
++	unsigned int i;
++
++	mutex_lock(&mvx_em_lock);
++	WRITE_ONCE(mvx_em_x, NULL);
++	for (i = 0; i < MVX_MAX_CLUSTERS; i++) {
++		/* one retry; then the added power stays, and says so */
++		if (mvx_em[i].pd && !mvx_em_update(x, i, true) && !mvx_em_update(x, i, true))
++			pr_warn("apple-cpu-memvote: could not restore the energy model of cpu%u\n",
++				mvx_cluster_cpu(x, i));
++		mvx_em_free(&mvx_em[i]);
++	}
++	mutex_unlock(&mvx_em_lock);
++	cancel_delayed_work_sync(&mvx_em_work);
++}
++
++/* Module exit: nothing may still be queued */
++void mvx_em_exit(void)
++{
++	cancel_delayed_work_sync(&mvx_em_work);
++}
++
++u64 mvx_em_update_count(void)
++{
++	u64 n;
++
++	mutex_lock(&mvx_em_lock);
++	n = mvx_em_updates;
++	mutex_unlock(&mvx_em_lock);
++	return n;
++}
++
++/* vote_stats_reset */
++void mvx_em_reset_count(void)
++{
++	mutex_lock(&mvx_em_lock);
++	mvx_em_updates = 0;
++	mutex_unlock(&mvx_em_lock);
++}
+diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
+index 165d92bf2..7e2b88d6c 100644
+--- a/drivers/soc/apple/cpu-memvote-engine.c
++++ b/drivers/soc/apple/cpu-memvote-engine.c
+@@ -25,6 +25,8 @@
+  *
+  * - hint=1 (cpu-memvote-hint.c, in any mode): a CPU running a task that user
+  *   space marked memory-bound makes its cluster ask for hint_kbps.
++ * - em=1 (cpu-memvote-em.c, in any mode): the fabric/DRAM power of the
++ *   requests goes into the CPU clusters' energy model.
+  *
+  * Each source of requests (fast: the cpufreq or task policy; hint) has its own
+  * interconnect path per cluster, beside the sampled policy's; the
+@@ -70,7 +72,6 @@
+ 
+ #include "cpu-memvote.h"
+ 
+-#define MVX_MAX_CLUSTERS	8
+ #define MVX_MAP_MAX		8
+ 
+ /* Asahi's apple_m1_cpu_pmu event numbers */
+@@ -82,6 +83,7 @@ enum {
+ 	MVX_CPUFREQ	= BIT(0),	/* mode=cpufreq */
+ 	MVX_TASK	= BIT(1),	/* mode=task */
+ 	MVX_HINT	= BIT(2),	/* hint=1 */
++	MVX_EM		= BIT(3),	/* em=1 */
+ };
+ 
+ #define MVX_FAST	(MVX_CPUFREQ | MVX_TASK)
+@@ -676,6 +678,7 @@ static void mvx_kick_worker(struct mvx *x)
+ 
+ static void mvx_track(struct mvx *x, struct mvx_cluster *c)
+ {
++	bool changed = false;
+ 	unsigned long flags;
+ 	unsigned int s;
+ 	u64 now;
+@@ -698,8 +701,73 @@ static void mvx_track(struct mvx *x, struct mvx_cluster *c)
+ 		else if (!agg && c->agg)
+ 			c->agg_ns += now - c->agg_t;
+ 		c->agg = agg;
++		changed = true;
+ 	}
+ 	spin_unlock_irqrestore(&x->stat_lock, flags);
++	if (changed)
++		mvx_em_vote_changed();
++}
++
++/* For cpu-memvote-em.c */
++unsigned int mvx_nr_clusters(struct mvx *x)
++{
++	return x->n_cl;
++}
++
++unsigned int mvx_cluster_cpu(struct mvx *x, unsigned int i)
++{
++	return x->cl[i].first_cpu;
++}
++
++/* The cluster's request in place: the largest of all policies */
++u32 mvx_cluster_kbps(struct mvx *x, unsigned int i)
++{
++	unsigned long flags;
++	u32 kbps;
++
++	spin_lock_irqsave(&x->stat_lock, flags);
++	kbps = x->cl[i].agg;
++	spin_unlock_irqrestore(&x->stat_lock, flags);
++	return kbps;
++}
++
++/*
++ * The request the active mode would make for cluster @i at @khz if it were
++ * memory-bound (process context)
++ */
++u32 mvx_policy_kbps(struct mvx *x, unsigned int i, unsigned long khz)
++{
++	struct mvx_cluster *c = &x->cl[i];
++	struct memvote_tunables t;
++	struct cpufreq_policy *pol;
++	unsigned int ref;
++	u32 bw = 0;
++
++	memvote_get_tunables(&t);
++	switch (t.mode) {
++	case MEMVOTE_FORCE:
++		bw = t.bw_kbps;
++		break;
++	case MEMVOTE_AUTO:
++		/* as cpu-memvote.c judges it: against the policy's maximum */
++		pol = cpufreq_cpu_get(c->first_cpu);
++		if (pol) {
++			if ((u64)khz * 100 >= (u64)t.freq_pct * pol->cpuinfo.max_freq)
++				bw = t.bw_kbps;
++			cpufreq_cpu_put(pol);
++		}
++		break;
++	case MEMVOTE_CPUFREQ:
++	case MEMVOTE_TASK:
++		ref = arch_scale_freq_ref(c->first_cpu);
++		if (!ref)
++			ref = cpufreq_quick_get_max(c->first_cpu);
++		rcu_read_lock_sched();
++		bw = mvx_map_bw(rcu_dereference_sched(mvx_freq_map), &t, khz, ref);
++		rcu_read_unlock_sched();
++		break;
++	}
++	return bw;
+ }
+ 
+ void mvx_track_auto(struct mvx *x, unsigned int cl, u32 kbps)
+@@ -1003,6 +1071,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+ 		static_branch_disable(&mvx_hint_key);
+ 		mvx_hint_refresh(false);
+ 	}
++	/* the energy model gets its base powers back */
++	if (off & MVX_EM)
++		mvx_em_disarm(x);
+ 	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
+ 		if (!(need & i))
+ 			mvx_probe_off(x, i);
+@@ -1088,6 +1159,8 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+ 		tracepoint_synchronize_unregister();
+ 		mvx_release_counters(x, true);
+ 	}
++	if (on & MVX_EM)
++		mvx_em_arm(x);
+ 	WRITE_ONCE(x->armed, x->armed | on);
+ }
+ 
+@@ -1104,6 +1177,8 @@ static unsigned int mvx_settings(void)
+ 		w |= MVX_TASK;
+ 	if (mvx_hint_enabled())
+ 		w |= MVX_HINT;
++	if (mvx_em_enabled())
++		w |= MVX_EM;
+ 	return w;
+ }
+ 
+@@ -1150,6 +1225,9 @@ static void mvx_reconfigure(struct mvx *x)
+ 		for (i = 0; i < x->n_cl; i++)
+ 			mvx_eval_hint(x, &x->cl[i]);
+ 	}
++	/* the mode or a threshold may have changed: rewrite what differs */
++	if (x->armed & MVX_EM)
++		mvx_em_refresh();
+ }
+ 
+ static void mvx_maint(struct work_struct *work)
+@@ -1265,11 +1343,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+ 		kicks += READ_ONCE(pc->kicks);
+ 	}
+ 	n += sysfs_emit_at(buf, n,
+-			   "engine mode %d armed %#x wanted %#x pmp %d ms %llu ticks %llu switches %llu kicks %llu worker_runs %llu\n",
++			   "engine mode %d armed %#x wanted %#x pmp %d ms %llu ticks %llu switches %llu kicks %llu worker_runs %llu em_updates %llu\n",
+ 			   t.mode, READ_ONCE(x->armed), READ_ONCE(x->wanted),
+ 			   apple_pmp_dvfs_ready(x->report),
+ 			   div_u64(now - x->stats_t0, NSEC_PER_MSEC), ticks, switches, kicks,
+-			   x->worker_runs);
++			   x->worker_runs, mvx_em_update_count());
+ 	mutex_unlock(&x->vote_lock);
+ out:
+ 	mutex_unlock(&mvx_active_lock);
+@@ -1293,6 +1371,7 @@ static ssize_t vote_stats_reset_store(struct device *dev, struct device_attribut
+ 	now = mvx_now();
+ 	x->stats_t0 = now;
+ 	x->worker_runs = 0;
++	mvx_em_reset_count();
+ 	for (i = 0; i < x->n_cl; i++) {
+ 		struct mvx_cluster *c = &x->cl[i];
+ 
+@@ -1489,6 +1568,7 @@ void mvx_module_exit(void)
+ 	if (mvx_hp_state > 0)
+ 		cpuhp_remove_multi_state(mvx_hp_state);
+ 	mvx_hint_exit();
++	mvx_em_exit();
+ 	map = rcu_dereference_protected(mvx_freq_map, true);
+ 	RCU_INIT_POINTER(mvx_freq_map, NULL);
+ 	kfree(map);
+diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
+index 5b7168436..7baf2cb3d 100644
+--- a/drivers/soc/apple/cpu-memvote.c
++++ b/drivers/soc/apple/cpu-memvote.c
+@@ -21,8 +21,9 @@
+  * the requests to the event-driven engine in cpu-memvote-engine.c (decided
+  * at each frequency change and every ~1 ms of CPU time, or following each
+  * task's own memory intensity). The engine also takes user-space hints
+- * (hint=1, in any mode). It has its own requests per cluster; the
+- * interconnect provider keeps the largest.
++ * (hint=1, in any mode) and adds the requests' power to the energy model
++ * (em=1). It has its own requests per cluster; the interconnect provider
++ * keeps the largest.
+  *
+  * The interconnect provider registers this device when it has the CPU
+  * clusters' nodes (t6000/t6001/t6002). Clusters come from the device tree's
+diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
+index 28501871f..5964be8ae 100644
+--- a/drivers/soc/apple/cpu-memvote.h
++++ b/drivers/soc/apple/cpu-memvote.h
+@@ -60,4 +60,32 @@ bool mvx_hint_task(struct task_struct *p);
+ void mvx_hint_refresh(bool armed);
+ void mvx_hint_exit(void);
+ 
++/* Engine internals shared with cpu-memvote-em.c */
++#define MVX_MAX_CLUSTERS	8
++
++unsigned int mvx_nr_clusters(struct mvx *x);
++unsigned int mvx_cluster_cpu(struct mvx *x, unsigned int i);
++u32 mvx_cluster_kbps(struct mvx *x, unsigned int i);
++u32 mvx_policy_kbps(struct mvx *x, unsigned int i, unsigned long khz);
++
++#ifdef CONFIG_ENERGY_MODEL
++bool mvx_em_enabled(void);
++void mvx_em_arm(struct mvx *x);
++void mvx_em_disarm(struct mvx *x);
++void mvx_em_refresh(void);
++void mvx_em_vote_changed(void);
++u64 mvx_em_update_count(void);
++void mvx_em_reset_count(void);
++void mvx_em_exit(void);
++#else
++static inline bool mvx_em_enabled(void) { return false; }
++static inline void mvx_em_arm(struct mvx *x) { }
++static inline void mvx_em_disarm(struct mvx *x) { }
++static inline void mvx_em_refresh(void) { }
++static inline void mvx_em_vote_changed(void) { }
++static inline u64 mvx_em_update_count(void) { return 0; }
++static inline void mvx_em_reset_count(void) { }
++static inline void mvx_em_exit(void) { }
++#endif
++
+ #endif /* _APPLE_CPU_MEMVOTE_H_ */
