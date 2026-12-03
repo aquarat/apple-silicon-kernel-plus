@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# msr-overlay-load: add the MSR scaler node to the running device tree when
+# the boot device tree has none (t8112), so apple-msr can bind. Not on t600x:
+# the driver does not work there (README.md); modprobe msr-overlay by hand.
+# Does nothing when the node is there already or on another SoC.
+# Run by apple-msr-overlay.service; safe to run by hand, once per boot.
+set -eu
+dt=/proc/device-tree
+compat=$(tr '\0' ' ' < "$dt/compatible")
+case " $compat " in
+*" apple,t8112 "*) ;;
+*) echo "msr-overlay-load: not a t8112 ($compat); nothing to do"; exit 0 ;;
+esac
+for n in "$dt"/soc/msr@*; do
+	if [ -e "$n/compatible" ]; then
+		echo "msr-overlay-load: $n is in the device tree already; nothing to do"
+		exit 0
+	fi
+done
+exec modprobe msr-overlay

@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 01:36:12 +0000
+Subject: [PATCH 09/10] media: apple: msr: fix the debug level of three
+ messages
+
+v4l2_dbg() takes the message level first and the debug variable second.
+Three calls passed them the other way round, so these messages printed
+at debug=0 and never at debug=2: the refused scaling ratio in
+start_streaming() and the two crop errors in s_selection(). Use
+msr_dbg(1, ...), which has the right order.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr.c | 12 +++++-------
+ 1 file changed, 5 insertions(+), 7 deletions(-)
+
+diff --git a/msr.c b/msr.c
+index 11dce28..2be1a5c 100644
+--- a/msr.c
++++ b/msr.c
+@@ -455,10 +455,9 @@ static int msr_buf_start_streaming(struct vb2_queue *q, unsigned int count)
+ 	/* a later S_FMT of the source can leave a destination out of range */
+ 	if (!msr_ratio_ok(ctx->src.pix.width, ctx->dst.pix.width, max) ||
+ 	    !msr_ratio_ok(ctx->src.pix.height, ctx->dst.pix.height, max)) {
+-		v4l2_dbg(debug, 1, &msr->v4l2_dev,
+-			 "scaling %ux%u to %ux%u exceeds %u:1\n",
+-			 ctx->src.pix.width, ctx->src.pix.height,
+-			 ctx->dst.pix.width, ctx->dst.pix.height, max);
++		msr_dbg(1, msr, "scaling %ux%u to %ux%u exceeds %u:1\n",
++			ctx->src.pix.width, ctx->src.pix.height,
++			ctx->dst.pix.width, ctx->dst.pix.height, max);
+ 		msr_buf_return_buffers(q, VB2_BUF_STATE_QUEUED);
+ 		return -EINVAL;
+ 	}
+@@ -922,15 +921,14 @@ static int vidioc_s_selection(struct file *file, void *priv,
+ 	}
+ 
+ 	if (s->r.top < 0 || s->r.left < 0) {
+-		v4l2_dbg(debug, 1, &msr->v4l2_dev,
+-			 "doesn't support negative values for top & left.\n");
++		msr_dbg(1, msr, "doesn't support negative values for top & left.\n");
+ 		return -EINVAL;
+ 	}
+ 
+ 	if (s->r.left + s->r.width > f->pix.width ||
+ 	    s->r.top + s->r.height > f->pix.height ||
+ 	    s->r.width < msr->hw->min_width || s->r.height < msr->hw->min_height) {
+-		v4l2_dbg(debug, 1, &msr->v4l2_dev, "unsupported crop value.\n");
++		msr_dbg(1, msr, "unsupported crop value.\n");
+ 		return -EINVAL;
+ 	}
+ 

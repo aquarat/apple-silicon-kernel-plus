@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 12:27:47 +0000
+Subject: [PATCH 1/8] media: apple: msr: program the stride user space was
+ given
+
+The format ioctls lay buffers out with v4l2_fill_pixfmt_mp_aligned() and
+a 16-byte stride alignment, but buf_prepare() recomputed the stride the
+hardware walks with a 2-byte alignment. The two agree only when a line is
+a multiple of 16 bytes; for any other width (854x480 NV12, for one)
+every line after the first was read or written at the wrong place.
+
+Take the stride from bytesperline, and derive the chroma stride of
+single-buffer formats from it the way the layout helper does.
+
+Also honour data_offset on the OUTPUT queue, so an imported buffer whose
+picture does not start at offset 0 (another device's buffer, a plane of
+a larger allocation) can be converted without a copy. A data_offset that
+leaves too little room for the picture is refused.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ msr.c | 50 ++++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/msr.c b/msr.c
+index eea97a0..d7d35a5 100644
+--- a/msr.c
++++ b/msr.c
+@@ -168,6 +168,20 @@ static inline unsigned int v4l2_format_plane_stride(const struct v4l2_format_inf
+ 		     byte_alignment);
+ }
+ 
++/*
++ * Stride of component plane @plane of a format whose components share one
++ * memory plane (NV12 and friends), from the first plane's bytesperline, as
++ * v4l2_fill_pixfmt_mp_aligned() lays them out.
++ */
++static u32 msr_derived_stride(const struct v4l2_format_info *info, int plane,
++			      u32 bpl0)
++{
++	u32 num = bpl0 * info->bpp[plane] * info->bpp_div[0];
++	u32 den = info->bpp[0] * info->bpp_div[plane] * info->hdiv;
++
++	return DIV_ROUND_UP(num, den);
++}
++
+ static int get_plane_offset(struct msr_frame *f,
+ 			    const struct v4l2_format_info *info,
+ 			    int plane)
+@@ -206,8 +220,22 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
+ 	}
+ 
+ 	for (i = 0; i < vb->num_planes; i++) {
+-		vb2_set_plane_payload(vb, i, f->pix.plane_fmt[i].sizeimage);
+-		dma_addrs[i] = vb2_dma_contig_plane_dma_addr(vb, i);
++		u32 offset = 0;
++
++		/*
++		 * An imported buffer may start its picture at data_offset
++		 * (a decoder's buffer shared with another plane, say).
++		 */
++		if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
++			offset = vb->planes[i].data_offset;
++			/* in 64 bits: a large offset must not wrap past the check */
++			if ((u64)offset + f->pix.plane_fmt[i].sizeimage >
++			    vb2_plane_size(vb, i))
++				return -EINVAL;
++		} else {
++			vb2_set_plane_payload(vb, i, f->pix.plane_fmt[i].sizeimage);
++		}
++		dma_addrs[i] = vb2_dma_contig_plane_dma_addr(vb, i) + offset;
+ 	}
+ 
+ 	/* Fill the remaining planes */
+@@ -218,8 +246,22 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
+ 	for (i = 0; i < ARRAY_SIZE(rbuf->dma_addrs); i++)
+ 		rbuf->dma_addrs[i] = dma_addrs[i];
+ 
+-	for (i = 0; i < ARRAY_SIZE(rbuf->stride); i++)
+-		rbuf->stride[i] = v4l2_format_plane_stride(info, i, f->pix.width, 2);
++	/*
++	 * The hardware must walk the buffer with the stride user space was
++	 * told (bytesperline, aligned to stride_alignment), not one
++	 * recomputed with another alignment: for a width that is not a
++	 * multiple of the alignment the two differ and every line after the
++	 * first came out shifted.
++	 */
++	for (i = 0; i < ARRAY_SIZE(rbuf->stride); i++) {
++		if (i >= info->comp_planes)
++			rbuf->stride[i] = 0;
++		else if (i < info->mem_planes)
++			rbuf->stride[i] = f->pix.plane_fmt[i].bytesperline;
++		else
++			rbuf->stride[i] = msr_derived_stride(info, i,
++					f->pix.plane_fmt[0].bytesperline);
++	}
+ 
+ 	for (i = 0; i < ARRAY_SIZE(rbuf->dma_meta_addrs); i++)
+ 		rbuf->dma_meta_addrs[i] = 0;
