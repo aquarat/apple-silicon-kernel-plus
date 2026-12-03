@@ -12,6 +12,11 @@ It is out of tree; there is no upstream submission.
 7.3.4 16K kernel development trees. The RPM contains sources only. The DT
 patch disables the new consumer, DARTs and SET domains.
 
+In the latest one-shot test, middle-bank SID 15 shared the ANE paging root.
+All six jobs produced exact results, but each generated one acknowledged
+`NO PMD FOR IOVA` fault at `0x7f100000`. See the
+[three lab patches and measured results](../packages/apple-ane/lab/README.md).
+
 A separate J314c one-shot kernel booted successfully and observed all three
 DARTs. The lab provider uses a dedicated compatible with no generic fallback;
 the client now requires it too. All 45 nonzero SIDs had their stream-enable

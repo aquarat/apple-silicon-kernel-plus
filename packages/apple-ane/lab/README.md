@@ -28,3 +28,12 @@ window use the verified 7.3.4 size on the private copy only.
 The six multiply/add outputs were exact. The trial nevertheless failed the
 no-fault criterion: stream 15 faulted on the middle bank. Do not infer that
 stream isolation has been qualified or use this as a production driver.
+
+`0003-j314c-middle-sid15.patch`, after 0002, is the shared-table trial.
+Its fourth consumer specifier selects SID 15 on the middle bank only. Each
+selected stream gets the same paging root as SID 0, with direct translation.
+The handler rate-limits the log and acknowledges the latched error. No mapping
+was added for `0x7f100000`. Six exact multiply/add jobs produced six IRQs and
+six `NO PMD FOR IOVA` reports at that address, one during each invocation.
+This replaced the earlier `NO TTBR` and the repeated interrupts; it did not
+resolve the underlying access. Sustained benchmarking was not qualified.

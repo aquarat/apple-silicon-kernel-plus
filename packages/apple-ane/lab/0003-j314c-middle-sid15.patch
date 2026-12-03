@@ -1,0 +1,150 @@
+From 8bba97133874e74ff0e4d0ca2090264f7128c020 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 02:31:53 +0000
+Subject: [PATCH] iommu/apple-dart: share the ANE domain with SID 15 on the
+ middle bank
+
+Use direct translation for the explicitly selected lab streams. Restore native rate-limited reporting and acknowledgement on T6001.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+
+Co-Authored-By: GPT-6.2 Astra <noreply@openai.com>
+---
+ drivers/iommu/apple-dart.c | 51 +++++++++++++++++++++++++++-----------
+ drivers/of/ane_lab.dtso    |  2 +-
+ 2 files changed, 37 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/iommu/apple-dart.c b/drivers/iommu/apple-dart.c
+index c8e02a4..9707845 100644
+--- a/drivers/iommu/apple-dart.c
++++ b/drivers/iommu/apple-dart.c
+@@ -237,6 +237,7 @@ struct apple_dart {
+ 	u32 four_level : 1;
+ 	u32 locked : 1;
+ 	bool ane_lab;
++	u32 ane_lab_sids;
+ 	bool observe_only;
+ 	bool lab_acquired;
+ 
+@@ -353,6 +354,11 @@ apple_dart_hw_enable_translation(struct apple_dart_stream_map *stream_map, int l
+ 	WARN_ON(levels != 3 && levels != 4);
+ 	WARN_ON(levels == 4 && !dart->four_level);
+ 
++	if (dart->ane_lab) {
++		for_each_set_bit(sid, stream_map->sidmap, dart->num_streams)
++			writel(tcr, dart->regs + DART_TCR(dart, sid));
++		return;
++	}
+ 	/* Search for first enabled sid and enable translation. */
+ 	sid = find_first_bit(stream_map->sidmap, dart->num_streams);
+ 	if (sid >= dart->num_streams)
+@@ -394,6 +400,14 @@ static void apple_dart_hw_set_ttbr(struct apple_dart_stream_map *stream_map,
+ 	int sid;
+ 
+ 	WARN_ON(paddr & ((1 << dart->hw->ttbr_shift) - 1));
++	if (dart->ane_lab) {
++		u32 entry = dart->hw->ttbr_valid |
++			(paddr >> dart->hw->ttbr_shift) << dart->hw->ttbr_addr_field_shift;
++
++		for_each_set_bit(sid, stream_map->sidmap, dart->num_streams)
++			writel(entry, dart->regs + DART_TTBR(dart, sid, idx));
++		return;
++	}
+ 	/* Search for the first used stream and set its TTBR. All other sids
+ 	 * of this DART are handled via the remap feature and must not set a
+ 	 * valid TTBR.
+@@ -745,12 +759,7 @@ apple_dart_setup_translation(struct apple_dart_domain *domain,
+ 
+ 	/* enable all streams globally since TCR is used to control isolation */
+ 	if (dart->ane_lab) {
+-		/* Block SID 0 before changing its TTBRs. With REMAP_ENABLE
+-		 * cleared this SID selects itself regardless of the remap byte. */
+-		u32 tcr = readl(dart->regs + DART_TCR(dart, 0));
+-
+-		writel(0, dart->regs + DART_TCR(dart, 0));
+-		dev_info(dart->dev, "ANE SID0 blocked for attach, prior tcr=%08x; routing direct\n", tcr);
++		apple_dart_hw_disable_dma(stream_map);
+ 	} else {
+ 		for (i = 0; i < BITS_TO_U32(dart->num_streams); i++)
+ 			writel(U32_MAX, dart->regs + dart->hw->enable_streams + 4 * i);
+@@ -769,11 +778,20 @@ apple_dart_setup_translation(struct apple_dart_domain *domain,
+ 	if (dart->ane_lab) {
+ 		u32 mask = readl(dart->regs + dart->hw->enable_streams);
+ 
+-		if (!(mask & BIT(0)))
+-			writel(mask | BIT(0), dart->regs + dart->hw->enable_streams);
+-		dev_info(dart->dev, "ANE SID0 attached tcr=%08x enable=%08x\n",
+-			 readl(dart->regs + DART_TCR(dart, 0)),
+-			 readl(dart->regs + dart->hw->enable_streams));
++		u32 selected = dart->ane_lab_sids;
++
++		if ((mask & selected) != selected)
++			writel(mask | selected, dart->regs + dart->hw->enable_streams);
++		for_each_set_bit(i, stream_map->sidmap, dart->num_streams) {
++			unsigned int valid = 0;
++
++			for (int j = 0; j < dart->hw->ttbr_count; j++)
++				if (readl(dart->regs + DART_TTBR(dart, i, j)) & dart->hw->ttbr_valid)
++					valid |= BIT(j);
++			dev_info(dart->dev, "ANE direct SID%d attached tcr=%08x valid=%x enable=%08x\n",
++				 i, readl(dart->regs + DART_TCR(dart, i)), valid,
++				 readl(dart->regs + dart->hw->enable_streams));
++		}
+ 	}
+ }
+ 
+@@ -933,7 +951,7 @@ static int ane_lab_acquire(struct apple_dart_master_cfg *cfg)
+ 		return 0;
+ 	for_each_stream_map(i, cfg, map) {
+ 		if (!map->dart->ane_lab || map->dart->observe_only ||
+-		    map->sidmap[0] != BIT(0))
++		    map->sidmap[0] != map->dart->ane_lab_sids)
+ 			return -EINVAL;
+ 		if (!map->dart->lab_acquired && !ane_lab_snapshot(map->dart))
+ 			ready = false;
+@@ -1131,7 +1149,8 @@ static int apple_dart_of_xlate(struct device *dev,
+ 		return -EINVAL;
+ 
+ 	sid = args->args[0];
+-	if (dart->ane_lab && (dart->observe_only || sid || args->args_count != 1 ||
++	if (dart->ane_lab && (dart->observe_only || (unsigned int)sid >= dart->num_streams ||
++			     !(dart->ane_lab_sids & BIT(sid)) || args->args_count != 1 ||
+ 			     !of_device_is_compatible(dev->of_node, "apple,t6001-ane")))
+ 		return -EINVAL;
+ 
+@@ -1441,8 +1460,7 @@ static irqreturn_t apple_dart_t8020_irq(int irq, void *dev)
+ 		"translation fault: status:0x%x stream:%d code:0x%x (%s) at 0x%llx",
+ 		error, stream_idx, error_code, fault_name, addr);
+ 
+-	if (!dart->ane_lab)
+-		writel(error, dart->regs + DART_T8020_ERROR);
++	writel(error, dart->regs + DART_T8020_ERROR);
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -1575,6 +1593,9 @@ static int apple_dart_probe(struct platform_device *pdev)
+ 		    of_property_read_string(dev->of_node, "apple,lab-mode", &mode))
+ 			return -ENODEV;
+ 		dart->observe_only = !strcmp(mode, "observe");
++		dart->ane_lab_sids = BIT(0);
++		if (res->start == 0x285810000ULL)
++			dart->ane_lab_sids |= BIT(15);
+ 		if (!dart->observe_only && strcmp(mode, "active"))
+ 			return -ENODEV;
+ 	}
+diff --git a/drivers/of/ane_lab.dtso b/drivers/of/ane_lab.dtso
+index 29a81fd..d11b913 100644
+--- a/drivers/of/ane_lab.dtso
++++ b/drivers/of/ane_lab.dtso
+@@ -40,7 +40,7 @@ ane: npu@285c04000 {
+   interrupts = <0 0 770 4>;
+   interrupt-names = "ane";
+   iommus = <&ane_dart0 0>, <&ane_dart1 0>,
+-    <&ane_dart2 0>;
++    <&ane_dart2 0>, <&ane_dart1 15>;
+   power-domains = <&ps_ane_sys_cpu>, <&ps_ane_set1>,
+     <&ps_ane_set2>, <&ps_ane_set3>,
+     <&ps_ane_set4>;
+-- 
+2.56.0
+

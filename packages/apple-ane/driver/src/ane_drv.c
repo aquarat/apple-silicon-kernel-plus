@@ -849,7 +849,13 @@ static const struct of_device_id ane_of_match[] = {
 
 static int ane_validate_darts(struct device_node *np)
 {
-	for (int i = 0; i < 3; i++) {
+	int count = of_count_phandle_with_args(np, "iommus", "#iommu-cells");
+
+	if (count != 3 && count != 4)
+		return -EINVAL;
+	for (int i = 0; i < count; i++) {
+		u64 base = 0x285800000ULL + (i == 3 ? 1 : i) * 0x10000;
+		unsigned int sid = i == 3 ? 15 : 0;
 		struct of_phandle_args provider;
 		struct resource reg;
 		int err;
@@ -860,7 +866,7 @@ static int ane_validate_darts(struct device_node *np)
 		err = of_address_to_resource(provider.np, 0, &reg);
 		if (!err && (!of_device_is_compatible(provider.np, "apple,t6001-ane-dart") ||
 			     !of_device_is_available(provider.np) || provider.args_count != 1 ||
-			     provider.args[0] || reg.start != 0x285800000ULL + i * 0x10000 ||
+			     provider.args[0] != sid || reg.start != base ||
 			     resource_size(&reg) != SZ_16K))
 			err = -EINVAL;
 		of_node_put(provider.np);
@@ -911,8 +917,7 @@ static int ane_platform_probe(struct platform_device *pdev)
 	engine = platform_get_resource_byname(pdev, IORESOURCE_MEM, "engine");
 	if (!engine || engine->start != 0x285c04000ULL ||
 	    resource_size(engine) != 0x24000 ||
-	    of_count_phandle_with_args(np, "power-domains", "#power-domain-cells") != 5 ||
-	    of_count_phandle_with_args(np, "iommus", "#iommu-cells") != 3)
+	    of_count_phandle_with_args(np, "power-domains", "#power-domain-cells") != 5)
 		return -EINVAL;
 	err = ane_validate_darts(np);
 	if (err)
