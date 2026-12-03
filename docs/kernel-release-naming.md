@@ -23,7 +23,8 @@ The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`:
 | this project, 7.3.4 (kept at `plus5` rather than `plus1` so the plus number keeps rising across the 7.3 line; sorts above `@asahi`'s `7.3.4-401.asahi`) | `7.3.4-900.asahiwip.plus5.fc44` | `7.3.4-900.asahiwip.plus5.fc44.aarch64+16k` |
 | this project, 7.3.4 with APCIEC on the M1 Mac mini (0014-0015) | `7.3.4-900.asahiwip.plus6.fc44` | `7.3.4-900.asahiwip.plus6.fc44.aarch64+16k` |
 | this project, 7.3.4 with the btrfs fs-verity backport (0040) | `7.3.4-900.asahiwip.plus7.fc44` | `7.3.4-900.asahiwip.plus7.fc44.aarch64+16k` |
-| this project now (7.3.4 with CPU idle and boost changes, 0041-0043, the PMP on t6002/t8112, 0045-0049, the zram/zswap config, the PMP vote policies, 0050-0058, and the t600x MSR interrupt fix, 0080) | `7.3.4-900.asahiwip.plus8.fc44` | `7.3.4-900.asahiwip.plus8.fc44.aarch64+16k` |
+| this project, 7.3.4 with CPU idle and boost changes, 0041-0043, the PMP on t6002/t8112, 0045-0049, the zram/zswap config, the PMP vote policies, 0050-0058, and the t600x MSR interrupt fix, 0080 | `7.3.4-900.asahiwip.plus8.fc44` | `7.3.4-900.asahiwip.plus8.fc44.aarch64+16k` |
+| this project now (7.3.4 with the default-off M1 Max Neural Engine support, 0070-0073 and `CONFIG_APPLE_DART_ANE=m`) | `7.3.4-900.asahiwip.plus9.fc44` | `7.3.4-900.asahiwip.plus9.fc44.aarch64+16k` |
 
 - The version is the Linux release the pinned Asahi commit is based on
   (`KERNEL_VERSION` in [`packages/kernel/kernel-plus.conf`](../packages/kernel/kernel-plus.conf)).
