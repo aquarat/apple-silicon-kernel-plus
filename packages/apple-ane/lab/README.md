@@ -16,7 +16,15 @@ powered, records enable/control and four TTBR-slot masks per SID and exits
 before reset, IRQ request or IOMMU registration. It never logs table addresses.
 Observation is reboot-only: do not unload the provider or remove its supplies.
 
-All three banks on the tested M1 Max rejected active admission. The included
-active path is **unqualified**, not a supported way to run a model. Keep the
-release DT disabled. In particular, do not remove a remap check because the
-local TTBR-valid mask is zero.
+The first patch alone is the historical observe build. Apply
+`0002-j314c-active-sid0.patch` on top for the active trial. It corrects the
+all-stream enable in paging attach, samples all three banks again before
+the first write, requires no valid TTBRs and no pending error/busy command,
+and records the packed remap registers. Only SID 0 is blocked, installed
+and routed directly. A fault in one of these providers is reported but not
+acknowledged. Older J314c loader trees with the exact 16 KiB PMGR syscon
+window use the verified 7.3.4 size on the private copy only.
+
+The six multiply/add outputs were exact. The trial nevertheless failed the
+no-fault criterion: stream 15 faulted on the middle bank. Do not infer that
+stream isolation has been qualified or use this as a production driver.

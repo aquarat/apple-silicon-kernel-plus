@@ -8,7 +8,7 @@ See the [source decision](decisions/261202-121905-01-ane-driver.md),
 [DT and provenance](ane-device-tree.md) and [build instructions](../packages/apple-ane/README.md).
 It is out of tree; there is no upstream submission.
 
-**Build-tested only.** The C port built with `W=1` against Fedora Asahi
+**Hardware inference verified; fault-free operation not qualified.** The C port built with `W=1` against Fedora Asahi
 7.3.4 16K kernel development trees. The RPM contains sources only. The DT
 patch disables the new consumer, DARTs and SET domains.
 
@@ -18,8 +18,14 @@ the client now requires it too. All 45 nonzero SIDs had their stream-enable
 and translation-enable bits set. On two banks all 16 streams also had remapping
 enabled. None of the 192 TTBR slots was valid. This snapshot demonstrates
 programmed streams, not current DMA traffic or the owner of those streams.
-It **refused active admission** on all three banks. There was no second boot
-in active mode and no ANE inference. The experimental kernel patch is under
+It **refused the original admission rule** on all three banks. A later
+active boot checked all three banks again, found no valid tables and only
+identity remap destinations, and attached SID 0. The older boot tree's PMGR
+window needed the verified 7.3.4 size to bring the SET domains up. The ANE
+returned six exact, fully padded fp16 multiply/add results with six
+successful timestamped device completions. The middle DART reported a
+SID 15 no-TTBR fault; the qualification stopped before sustained tests.
+The experimental patches are under
 `packages/apple-ane/lab/`, outside the release kernel series.
 
 ## Ownership and execution
