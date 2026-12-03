@@ -858,7 +858,7 @@ static int ane_validate_darts(struct device_node *np)
 		if (err)
 			return err;
 		err = of_address_to_resource(provider.np, 0, &reg);
-		if (!err && (!of_device_is_compatible(provider.np, "apple,t6000-dart") ||
+		if (!err && (!of_device_is_compatible(provider.np, "apple,t6001-ane-dart") ||
 			     !of_device_is_available(provider.np) || provider.args_count != 1 ||
 			     provider.args[0] || reg.start != 0x285800000ULL + i * 0x10000 ||
 			     resource_size(&reg) != SZ_16K))
@@ -1100,6 +1100,7 @@ static int __init ane_init(void)
 	return platform_driver_register(&ane_platform_driver);
 }
 module_init(ane_init);
+MODULE_ALIAS("apple-ane");
 
 static void __exit ane_exit(void)
 {

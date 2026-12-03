@@ -12,6 +12,16 @@ It is out of tree; there is no upstream submission.
 7.3.4 16K kernel development trees. The RPM contains sources only. The DT
 patch disables the new consumer, DARTs and SET domains.
 
+A separate J314c one-shot kernel booted successfully and observed all three
+DARTs. The lab provider uses a dedicated compatible with no generic fallback;
+the client now requires it too. All 45 nonzero SIDs had their stream-enable
+and translation-enable bits set. On two banks all 16 streams also had remapping
+enabled. None of the 192 TTBR slots was valid. This snapshot demonstrates
+programmed streams, not current DMA traffic or the owner of those streams.
+It **refused active admission** on all three banks. There was no second boot
+in active mode and no ANE inference. The experimental kernel patch is under
+`packages/apple-ane/lab/`, outside the release kernel series.
+
 ## Ownership and execution
 
 * Only die 0 of `apple,t6001` with an `apple,t6001-ane` consumer and
