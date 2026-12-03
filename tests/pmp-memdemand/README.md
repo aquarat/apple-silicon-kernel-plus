@@ -45,7 +45,7 @@ in force), `.icc` (the interconnect summary, if debugfs is mounted).
 
 Each policy row starts from the same base: every tunable is reset to its
 value at the start of the run, with the policy switches at `mode=auto
-hint=0 em=0 em_model=static auto_e_hold=0`, no `freq_map` and no
+hint=0 em=0 em_model=static auto_e_hold=1` (the defaults), no `freq_map` and no
 `hint_cgroups`; then only the row's overrides are applied, so one row's
 values never leak into the next. Start the run on default parameters
 (a freshly loaded module) unless you mean to change the base. A row that
@@ -112,7 +112,7 @@ Per policy and workload (`summarize.py` columns):
 
 ## What to watch for
 
-- With mode=auto (the default) everything must match the 7.3.4 plus
+- With mode=auto (the default; `auto-0034` for the E hold of 0034) everything must match the 7.3.4 plus
   kernels without these patches (docs/pmp-fabric-dram-requests.md):
   STREAM 10 threads ~160/165 GB/s, one P thread ~76/82, idle and sha256
   power equal to `off`.
@@ -125,7 +125,7 @@ Per policy and workload (`summarize.py` columns):
   (not hinted) stays at `off`'s power.
 - The E cluster (0058): the PMP applies a request only while its cluster
   is powered, so a held P request is free at idle but a held E request
-  costs ~0.5 W. Compare `idle` power of `auto` and `auto+ehold`, and the E
+  costs ~0.5 W. Compare `auto` (E hold 10 ms, the default) with `auto-0034` (100 ms): the E
   cluster's `ms_voted` (`little 1` in `vote_stats`) in the engine modes;
   `stream1e` must still get its bandwidth (the E request comes after
   `e_delay_us`, 2 ms).

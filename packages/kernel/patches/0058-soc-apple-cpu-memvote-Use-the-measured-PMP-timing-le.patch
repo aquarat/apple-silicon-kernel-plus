@@ -31,9 +31,12 @@ Measurements of the PMP on an M1 Max (t6001, PMP firmware of the
     for e_delay_us (2000): a housekeeping burst shorter than that would
     gain at most ~1 ms of bandwidth for a vote that the next wakes keep
     re-applying;
-  - mode=auto keeps 0034's behaviour unless auto_e_hold=1 (then it uses
-    e_hold_ms too), so its numbers stay comparable; it already needs a
-    CPU busy for half of a 10 ms period before it votes.
+  - mode=auto uses e_hold_ms for them too (auto_e_hold, default 1;
+    0 restores 0034's hold_ms for every cluster). Measured under
+    mode=auto on an M1 Max: the E cluster's request time fell from 86 to
+    23 % with a memory-bound thread moving between clusters, and from 63
+    to 15 % with a mat-vec on all CPUs, with the same bandwidth. Its P
+    clusters keep hold_ms, as before.
   Hints keep their immediate rise (they are the owner's word) but use
   the short E hold. vote_stats marks efficiency clusters ("little").
 - Levels: FAB0 has three effective values (0, 1, >= 2: fabric 3/7/11),
@@ -54,9 +57,9 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/cpu-memvote-em.c     | 26 +++++++----
  drivers/soc/apple/cpu-memvote-engine.c | 65 ++++++++++++++++++++++----
- drivers/soc/apple/cpu-memvote.c        | 25 +++++++++-
+ drivers/soc/apple/cpu-memvote.c        | 28 ++++++++++-
  drivers/soc/apple/cpu-memvote.h        |  1 +
- 4 files changed, 98 insertions(+), 19 deletions(-)
+ 4 files changed, 101 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/soc/apple/cpu-memvote-em.c b/drivers/soc/apple/cpu-memvote-em.c
 index 38429fe0b..ca2b560fb 100644
@@ -288,10 +291,10 @@ index 648f10b69..39f856f56 100644
  	if (IS_ERR(x->kw)) {
  		ret = PTR_ERR(x->kw);
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
-index 7baf2cb3d..7d94e0eb8 100644
+index 7baf2cb3d..8702416e9 100644
 --- a/drivers/soc/apple/cpu-memvote.c
 +++ b/drivers/soc/apple/cpu-memvote.c
-@@ -113,10 +113,26 @@ MODULE_PARM_DESC(min_cpus, "memory-bound CPUs a cluster needs to request bandwid
+@@ -113,10 +113,29 @@ MODULE_PARM_DESC(min_cpus, "memory-bound CPUs a cluster needs to request bandwid
  module_param(bw_kbps, uint, 0644);
  MODULE_PARM_DESC(bw_kbps, "bandwidth a memory-bound cluster requests (kB/s)");
  
@@ -300,15 +303,18 @@ index 7baf2cb3d..7d94e0eb8 100644
 + * clusters power down soon after their last task, so a held P request costs
 + * ~nothing at idle; the E cluster wakes for housekeeping often enough that a
 + * held E request costs ~0.5 W at idle (M1 Max). The event-driven policies
-+ * therefore drop an E request after e_hold_ms; auto_e_hold=1 does the same
-+ * for this policy (default 0: as before).
++ * therefore drop an E request after e_hold_ms, and so does this policy
++ * (auto_e_hold, default 1; 0 restores 0034's hold_ms for every cluster).
++ * Measured on an M1 Max under mode=auto: the E cluster's request time fell
++ * from 86 to 23 % (a thread moving between clusters) and from 63 to 15 %
++ * (a mat-vec on all CPUs), with the same bandwidth.
 + */
 +static unsigned int e_hold_ms = 10;
-+static bool auto_e_hold;
++static bool auto_e_hold = true;
 +module_param(e_hold_ms, uint, 0644);
 +MODULE_PARM_DESC(e_hold_ms, "hold_ms of efficiency clusters (cpufreq, task, hints; auto with auto_e_hold)");
 +module_param(auto_e_hold, bool, 0644);
-+MODULE_PARM_DESC(auto_e_hold, "auto: drop an efficiency cluster's request after e_hold_ms, not hold_ms");
++MODULE_PARM_DESC(auto_e_hold, "auto: drop an efficiency cluster's request after e_hold_ms, not hold_ms (default 1)");
 +
  void memvote_get_tunables(struct memvote_tunables *t)
  {
@@ -318,7 +324,7 @@ index 7baf2cb3d..7d94e0eb8 100644
  	t->busy_pct = READ_ONCE(busy_pct);
  	t->freq_pct = READ_ONCE(freq_pct);
  	t->mpkc = READ_ONCE(mpkc);
-@@ -127,6 +143,7 @@ void memvote_get_tunables(struct memvote_tunables *t)
+@@ -127,6 +146,7 @@ void memvote_get_tunables(struct memvote_tunables *t)
  struct memvote_cluster {
  	struct icc_path *path;
  	unsigned int first_cpu;
@@ -326,7 +332,7 @@ index 7baf2cb3d..7d94e0eb8 100644
  	bool high;
  	u32 bw;			/* bandwidth of the request in place */
  	ktime_t last_busy;
-@@ -307,7 +324,8 @@ static void memvote_work(struct work_struct *work)
+@@ -307,7 +327,8 @@ static void memvote_work(struct work_struct *work)
  		if (bound[i] >= min_cpus) {
  			c->last_busy = now;
  			memvote_set(mv, c, true);
@@ -336,7 +342,7 @@ index 7baf2cb3d..7d94e0eb8 100644
  			memvote_set(mv, c, false);
  		}
  	}
-@@ -393,6 +411,7 @@ static void memvote_free(struct memvote *mv)
+@@ -393,6 +414,7 @@ static void memvote_free(struct memvote *mv)
  static int memvote_probe(struct platform_device *pdev)
  {
  	struct device *dev = &pdev->dev;
@@ -344,7 +350,7 @@ index 7baf2cb3d..7d94e0eb8 100644
  	struct memvote *mv;
  	unsigned int cpu, i;
  	int ret;
-@@ -429,7 +448,11 @@ static int memvote_probe(struct platform_device *pdev)
+@@ -429,7 +451,11 @@ static int memvote_probe(struct platform_device *pdev)
  		per_cpu_ptr(mv->cpu, cpu)->cluster = c;
  		mv->cl[c].first_cpu = min(mv->cl[c].first_cpu, cpu);
  		mv->n_cl = max_t(unsigned int, mv->n_cl, c + 1);

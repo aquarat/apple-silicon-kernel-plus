@@ -5,9 +5,9 @@
 | patches | `0054-soc-apple-cpu-memvote-Add-an-event-driven-engine-and.patch`, `0055-soc-apple-cpu-memvote-Add-mode-task-following-each-t.patch`; core hooks 0050-0053 ([pmp-memdemand-core-hooks.md](pmp-memdemand-core-hooks.md)); hints 0056 ([pmp-memdemand-hints.md](pmp-memdemand-hints.md)); energy model 0057 ([pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md)); measured timing, E-cluster handling and power, `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` ([below](#measured-pmp-behaviour-0058)) |
 | config | none new: `APPLE_CPU_MEMVOTE=m` selects the hidden `SCHED_MEM_DEMAND` |
 | builds on | 0030-0034 ([pmp-fabric-dram-requests.md](pmp-fabric-dram-requests.md)), 0045-0049 ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)) |
-| default | unchanged: `mode=auto`, `hint=0`, `em=0`; the engine is not armed |
+| default | `mode=auto`, `hint=0`, `em=0` (the engine is not armed); new: `auto_e_hold=1`, so `mode=auto` drops an E-cluster request after 10 ms instead of 100 ([Decisions](#decisions-2026-12-03)) |
 | tests | [tests/pmp-memdemand/](../tests/pmp-memdemand/README.md) |
-| status | first hardware test done on an M1 Max ([Testing](#testing)); its findings fixed in 0054/0055/0057, not yet re-measured |
+| status | two hardware test rounds on an M1 Max ([Testing](#testing)). `auto` (default) and hints: ready. `cpufreq`: works, not better than `auto`. `task`: **experimental** (costs ~3 % per context switch). `em=1`: no measurable effect |
 
 ## What it does
 
@@ -17,13 +17,13 @@ every CPU from a work item every 10 ms and keeps a request 100 ms after the
 last memory-bound sample. These patches add an event-driven engine to the
 same module and four more policies, all switchable at run time:
 
-| policy | switch | decided | patch |
-|---|---|---|---|
-| sampled (today's) | `mode=auto` (default) | every 10 ms, work item | 0034 |
-| cpufreq-coupled | `mode=cpufreq` | at each frequency change, and every ~1 ms of a CPU's busy time | 0054 |
-| per-task demand | `mode=task` | at each context switch (and ~1 ms tick), from the incoming task's history | 0055 |
-| user-space hints | `hint=1`, any mode | at each context switch, from a task or cgroup mark | 0056 |
-| energy model | `em=1`, any mode | fabric/DRAM power of the requests added to the CPU energy model | 0057 |
+| policy | switch | decided | patch | status (hardware tests) |
+|---|---|---|---|---|
+| sampled (today's) | `mode=auto` (default) | every 10 ms, work item | 0034 (+ E hold, 0058) | the default; passes every check; misses 5 ms bursts |
+| cpufreq-coupled | `mode=cpufreq` | at each frequency change, and every ~1 ms of a CPU's busy time | 0054 | works; not better than `auto` (+0.7 W under compute-bound load) |
+| per-task demand | `mode=task` | at each context switch (and ~1 ms tick), from the incoming task's history | 0055 | **experimental**: +3 % per context switch, no burst advantage left |
+| user-space hints | `hint=1`, any mode | at each context switch, from a task or cgroup mark | 0056 | works as designed |
+| energy model | `em=1`, any mode | fabric/DRAM power of the requests added to the CPU energy model | 0057 | no measurable effect |
 
 `mode=off` and `mode=force` stay for A/B measurements.
 
@@ -94,15 +94,23 @@ the biggest one (the E cluster; two on t6002):
   of bandwidth (the raise itself takes ~0.8 ms) for a request each later
   wake re-applies;
 - hints rise at once (the owner's word) but use the short hold;
-- `mode=auto` keeps 0034's behaviour unless `auto_e_hold=1`, which gives it
-  `e_hold_ms` too; it already needs a CPU busy for half of a 10 ms period
-  before it asks, so housekeeping rarely triggers it. Whether to turn it
-  on is for the A/B (idle power with `auto` against `auto` +
-  `auto_e_hold=1`).
+- `mode=auto` uses `e_hold_ms` for them too (`auto_e_hold`, default 1; 0
+  gives back 0034's `hold_ms` for every cluster). Measured (second
+  hardware round): the E cluster's request time under `auto` fell from 86
+  to 23 % with a memory-bound thread moving between clusters, and from 63
+  to 15 % with a mat-vec on all CPUs, with unchanged bandwidth (migrate
+  first period E/P0/P1 32/57/62 GB/s, one E thread 34 GB/s). P clusters
+  keep `hold_ms`.
 
 `vote_stats` marks these clusters (`little 1`).
 
 ### mode=cpufreq (policy 1)
+
+Works, but is not better than `auto` (second hardware round): no idle cost,
+full bandwidth for memory-bound work, +0.7 W over `off` under compute-bound
+sha256 on 10 threads (P clusters holding a request 3-4 % of the time, ~10
+short probe requests a second per P cluster) where `auto` costs +0.35 W, and
+5 ms bursts at `auto`'s level (22.1 against 20.2 GB/s). Use `auto`.
 
 - Each CPU gets a cycle counter (`CORE_ACTIVE_CYCLE`) whose overflow every
   `tick_kcyc` thousand cycles (3000: ~0.9 ms at 3.2 GHz, ~1.5 ms on an E
@@ -137,7 +145,16 @@ the biggest one (the E cluster; two on t6002):
   path, so the frequency decision is seen without a driver hook (and without
   touching 0042's file).
 
-### mode=task (policy 2)
+### mode=task (policy 2, experimental)
+
+**Experimental.** Measured in the second hardware round: it no longer holds
+requests at idle or under compute-bound load, but it adds ~3 % to a
+context switch (one-CPU pipe ping-pong: 1.57 against 1.52-1.53 us per round
+trip), and it gives no bandwidth advantage over `auto` any more (5 ms
+bursts: 22.4 GB/s against `auto`'s 20.2; the first round's 26.7 came from
+requests that never dropped), while the E cluster loses its first period
+after a migration (28.6 against 33.8 GB/s). Do not use it in production;
+reducing the switch cost and getting bursts right are open work.
 
 - The same counters are read when a task is switched out (`sched_switch`,
   exported by 0050; not when the CPU comes out of idle) and at each tick;
@@ -244,9 +261,9 @@ All under `/sys/module/apple_cpu_memvote/parameters/`, writable at run time:
 | `period_ms` | 10 | auto | 0034's sampling period |
 | `tick_kcyc` | 3000 | cpufreq, task | thousand cycles per tick |
 | `min_interval_us` | 2000 (0058; 1000 before) | cpufreq, task, hints | shortest time between two changes of a cluster's request per source |
-| `e_hold_ms` | 10 (0058) | cpufreq, task, hints; auto with `auto_e_hold=1` | `hold_ms` of efficiency clusters |
+| `e_hold_ms` | 10 (0058) | all engine policies; auto unless `auto_e_hold=0` | `hold_ms` of efficiency clusters |
 | `e_delay_us` | 2000 (0058) | cpufreq, task | an efficiency cluster asks only after wanting bandwidth this long |
-| `auto_e_hold` | 0 (0058) | auto | 1: `mode=auto` uses `e_hold_ms` for efficiency clusters |
+| `auto_e_hold` | 1 (0058) | auto | `mode=auto` uses `e_hold_ms` for efficiency clusters; 0: 0034's `hold_ms` everywhere |
 | `task_tau_kcyc` | 6000 | task | averaging length of a task's intensity (rounded down to a power of two cycles) |
 | `task_min_kcyc` | 1000 | task | shorter stints count as no demand |
 | `confirm_ticks` | 3 | cpufreq | memory-bound ticks in a row before a request is held `hold_ms` |
@@ -312,17 +329,18 @@ idle 0.47 W.
   local counter reads (none when the CPU comes out of idle), a shift and a
   few stores; a division only after a long stint. The first version (two
   divisions and a call per switch) added 4 % to a one-CPU pipe ping-pong
-  (1.59 against 1.53 us per round trip); the current one is to be
-  measured the same way (test kit `pipe`).
+  (1.59 against 1.53 us per round trip); the current one still adds ~3 %
+  (1.57 against 1.52-1.53 us).
 - `hint=1`: per context switch a byte test, and an ancestor test per
   registered cgroup while cgroups are registered.
 
 ## Testing
 
-Build: on the 7.3.4 `plus7` tree with 0045-0049 each patch builds with W=1
-without warnings, the module links against the exports of 0050-0053
-(modpost), `checkpatch --strict` reports only "does MAINTAINERS need
-updating" for the new files (as for 0034). An independent code review
+Build: on the 7.3.4 tree with every patch before them (0001-0049,
+`plus8`), each patch builds with W=1 without warnings, the kernel and the
+module build in the project's build container, the module links against
+the exports of 0050-0053 (modpost), and `checkpatch --strict` reports only
+"does MAINTAINERS need updating" for the new files (as for 0034). An independent code review
 of the series found a stack overflow in the `hint_cgroups` parser, a lost
 wake-up of the kthread, racing updates of a cluster's request, hotplug
 miscounts and sticky cpufreq inefficiency marks from the energy model; all
@@ -352,16 +370,69 @@ written, without 0058; the test kit, 13 policies x 10 workloads x 2 rounds,
 - Hints worked as designed. `em=1` updated the energy model (counted) but
   changed nothing visible: those workloads were pinned or used every CPU,
   where EAS makes no choice ([pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md)).
-- The fixed versions are not yet measured. The hardware test plan is
-  [tests/pmp-memdemand/README.md](../tests/pmp-memdemand/README.md).
+- The first round's kit had two measurement errors, fixed for the second:
+  its `stream` capped one thread at ~48/68 GB/s, and its `matvec` was
+  compute-bound (~10 GB/s).
+
+**Second hardware test** (same machine and conditions; 0050-0058 with the
+fixes above, `auto_e_hold` still 0 by default and run as its own row; the
+fixed kit, 11 policies x 11 workloads x 2 rounds, 20 s each). Power
+deltas are against `off` in the same round:
+
+| check | first round | second round | verdict |
+|---|---|---|---|
+| `auto`: idle W, `auto` / `off` | 4.70 / 4.88 | 5.12 / 5.15 | no idle cost |
+| `auto`: sha256 x10, request time / W over `off` | 0 % / +0.2 | 0.1-0.2 % / +0.35 | no compute cost |
+| `auto`: 5 ms bursts, GB/s (`off`) | 20.2 (20.3) | 20.2 (20.5) | misses short bursts |
+| `auto` + `auto_e_hold=1`: E request time, migrate / mat-vec | (not run) | 86 -> 23 % / 63 -> 15 %, same bandwidth | adopted as the default |
+| `cpufreq`: sha256 x10, P0/P1 request time | 59 / 40 % | 4.2 / 3.1 % | fixed |
+| `cpufreq`: sha256 x10, W over `off` | +2.85 | +0.7 (~10 probe writes/s per P cluster) | works, costs more than `auto` |
+| `cpufreq`: idle request time / W | 1.1 / 0.5 % / +0.1 | 0.4 / 0.1 % / +0.0 | no idle cost |
+| `cpufreq`: migrate first / stay, E/P0/P1 | 32/63/62 / 34/64/64 | 29/60/58 / 33/64/63 | slightly slower first period |
+| `cpufreq`: 5 ms bursts, GB/s | 22.2 | 22.1 | close to `auto` |
+| `task`: idle request time E/P0/P1 | 12 / 82 / 93 % | 0 / 4.9 / 2.2 % (+0.14 W) | fixed |
+| `task`: sha256 x10 request time E/P0/P1 | 63 / 99.5 / 99.7 % | 0 / 4.7 / 1.2 % (+0.6 W) | fixed |
+| `task`: pipe, us per round trip (`auto` 1.53, `off` 1.52) | 1.59 | 1.57 | **+3 % per context switch** |
+| `task`: migrate first / stay, P0 and P1 | 66.7 / 66.5 | 64.6 / 64.1, 63.9 / 63.9 | first period = stay |
+| `task`: migrate first / stay, E | 33.7 / 34.3 | 28.6 / 33.8 | **regression** |
+| `task`: 5 ms bursts, GB/s | 26.7 | 22.4 | **advantage gone** |
+| `em=1`: unpinned bursts on the E cluster (`e_share`) | (no workload) | `auto` 0.99, `auto+em` 0.98, `task` 0.99, `task+em-live` 0.98 | **no effect** |
+| hints | pass | bursts 24.9-25.3, migrate first = stay, un-hinted sha256: no request | pass |
+| one E-core thread (`stream1e`), GB/s | 20 -> 25 | 20.6 -> 34.1 (new kit) | a request works on E |
+| mat-vec, all CPUs, GB/s | (kit compute-bound) | 106 with any request, 45 without | every voting policy gets it |
+
+No kernel message during the 2 h 15 min run. The hardware test plan is
+[tests/pmp-memdemand/README.md](../tests/pmp-memdemand/README.md).
+
+## Decisions (2026-12-03)
+
+From the second hardware round:
+- **`mode=auto` stays the default**: it passes every check; its one gap is
+  short bursts (5 ms every 55 ms get `off`'s bandwidth).
+- **`auto_e_hold` defaults to 1** (0058): `mode=auto` drops an E-cluster
+  request after `e_hold_ms` (10) instead of `hold_ms` (100). It cut the E
+  cluster's request time from 86 to 23 % and from 63 to 15 % without losing
+  bandwidth, and a held E request costs ~0.5 W at idle.
+- **`mode=cpufreq` is documented as working**, not as better than `auto`:
+  +0.7 W under compute-bound load where `auto` costs +0.35 W, and no burst
+  or migration gain.
+- **`mode=task` is experimental**: ~3 % on every context switch while
+  armed, and no bandwidth advantage left.
+- **Hints are ready** for known memory-bound jobs (opt-in).
+- **`em=1` showed no measurable effect** (unpinned bursts stayed on the E
+  cluster 98-99 % of the time with or without it); it stays in, off by
+  default, with no claimed benefit.
 
 ## Limitations and open items
 
-- The fixes after the first hardware test are not yet measured. Things to
-  watch: requests that stay up on idle or compute-bound load, flapping
-  (`slot_writes`), the cost per context switch in `mode=task`, the
-  kthread's wake-up rate, and whether `confirm_ticks`/`probe_hold_ms` and
-  `task_min_kcyc` cost memory-bound work its bandwidth.
+- Next steps (not done here): reduce `mode=task`'s context-switch cost
+  (e.g. read the counters only for tasks that can matter, or attribute per
+  tick only), and get its burst response back without the false holds the
+  first version had (e.g. a cold-cache estimate per task instead of a fixed
+  stint length); find why the E cluster's first period after a migration
+  is slower under `task` and `cpufreq` (`e_delay_us`, `e_hold_ms`); cut
+  `cpufreq`'s unconfirmed probe writes under compute load; decide whether
+  `em=1` should stay.
 - The PMP's timing, levels and power were measured on one M1 Max (t6001,
   one PMP firmware); M1 Pro and M1 Ultra may differ. `hold_ms`,
   `tick_kcyc`, `task_tau_kcyc` and `freq_map` remain choices within the

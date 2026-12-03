@@ -5,7 +5,7 @@
 | patch | `0056-soc-apple-cpu-memvote-Let-user-space-mark-tasks-and-.patch` |
 | switch | `hint=1` (default 0), in any `mode` |
 | parameters | `hint_kbps` (200000000), `hint_pid` (write-only), `hint_cgroups` |
-| status | compile-tested; not yet run on hardware |
+| status | tested on an M1 Max in two rounds: works as designed (a hinted STREAM gets full bandwidth, 5 ms bursts 24.9-25.3 GB/s against 20.2 under `auto`, migrate first period = stay; un-hinted compute-bound work gets no request; ~0.01 us per context switch) |
 
 ## What it does
 
@@ -89,6 +89,13 @@ itself.
 
 ## Testing
 
-Compile-tested. Hardware plan: `tests/pmp-memdemand`, policies
-`hint-only` and `auto+hint` (STREAM under `memvote-hint` must get full
-bandwidth, sha256 must not raise power).
+Two hardware rounds on an M1 Max with the test kit (`tests/pmp-memdemand`,
+policies `hint-only` and `auto+hint`): a hinted STREAM got full bandwidth
+(one thread 75/82 GB/s copy/triad with the fixed kit), hinted 5 ms bursts
+24.9-25.3 GB/s (20.2 under `auto` alone), a hinted thread moving between
+clusters had its full bandwidth from its first 2 ms on each cluster, and
+un-hinted sha256 on 10 threads raised no request (power as `off`). The
+context-switch probe cost ~0.01 us per switch (pipe 1.54 against 1.53 us).
+A hinted compute-bound job costs what its request costs (+3.7 W for a
+mat-vec in the first round): a hint is a promise that the job is
+memory-bound.

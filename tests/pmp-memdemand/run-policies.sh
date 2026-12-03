@@ -15,7 +15,7 @@
 # backward, ...) so drift does not favour one policy. Before every policy
 # row all tunables are reset to their values at the start of the run (with
 # the policy switches at mode=auto hint=0 em=0 em_model=static
-# auto_e_hold=0, no freq_map, no hint_cgroups), then the row's overrides are
+# auto_e_hold=1, no freq_map, no hint_cgroups), then the row's overrides are
 # applied; at the end the starting values are restored.
 set -euo pipefail
 
@@ -117,7 +117,7 @@ setp() { # name value: write, then check that the module took it
 # The policy switches; a row must say what it turns on. The rest of the
 # tunables start from the values saved above.
 switches="mode hint em em_model freq_map auto_e_hold"
-declare -A base=([mode]=auto [hint]=0 [em]=0 [em_model]=static [freq_map]="" [auto_e_hold]=0)
+declare -A base=([mode]=auto [hint]=0 [em]=0 [em_model]=static [freq_map]="" [auto_e_hold]=1)
 
 reset_params() {
 	local k

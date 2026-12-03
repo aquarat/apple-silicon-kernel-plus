@@ -5,7 +5,7 @@
 | patch | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` (needs 0053); measured defaults in `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` |
 | switch | `em=1` (default 0), in any `mode` |
 | parameters | `em_model` (`static`), `em_power`, `em_interval_ms` (200) |
-| status | compile-tested; power table measured on an M1 Max (t6001) |
+| status | power table measured on an M1 Max (t6001); two hardware rounds: **no measurable effect** on placement, power or bandwidth ([Testing](#testing)) |
 
 ## What it does
 
@@ -121,6 +121,17 @@ version).
 
 ## Testing
 
-Compile-tested. Hardware: `/sys/kernel/debug/energy_model/cpu*/ps:*/power`
-and `cost` before and after `em=1`; power and placement for `sha256x10`,
-`matvec`, `stream1` in the test kit.
+Two hardware rounds on an M1 Max. **No measurable effect.**
+- First round: the energy model was updated (`em_updates` counted it), but
+  the workloads were pinned or used every CPU, so placement could not
+  change; power and bandwidth matched the same policies without `em=1`.
+- Second round, with the unpinned `bursts-free` workload: the share of
+  bursts placed on the E cluster was 0.99 under `auto` and 0.98 under
+  `auto` + `em=1`, 0.99 under `task` and 0.98 under `task` + `em=1`
+  (`em_model=live`); burst bandwidth 10.9-11.1 GB/s in every case. No
+  "would make CPU performance states inefficient" refusal, no other
+  kernel message.
+
+So no benefit is claimed. `em=1` stays in, off by default, for further
+experiments (other workloads, measured `em_power` on other SoCs, or a
+model that charges the requests to tasks rather than to frequencies).

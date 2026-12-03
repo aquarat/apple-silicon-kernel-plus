@@ -283,8 +283,13 @@ trees are byte-identical to before.
 
 `apple-cpu-memvote` gets four more policies, each switchable at run time
 under `/sys/module/apple_cpu_memvote/parameters/`; the defaults
-(`mode=auto hint=0 em=0`) keep 0034's behaviour and arm none of them.
-Compile-tested only; the hardware test kit is
+(`mode=auto hint=0 em=0`) arm none of them. The one default change:
+`mode=auto` drops an E-cluster request after 10 ms instead of 100
+(`auto_e_hold=1`; 0 restores 0034). Tested in two hardware rounds on an
+M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
+`auto` and hints are ready, `cpufreq` works but is not better than `auto`,
+`task` is **experimental** (~3 % per context switch, no bandwidth gain),
+`em=1` had no measurable effect. Test kit:
 [tests/pmp-memdemand/](../../tests/pmp-memdemand/README.md).
 
 - 0050-0053: core hooks, one per patch
@@ -300,7 +305,7 @@ Compile-tested only; the hardware test kit is
   `hold_ms`; written by a SCHED_FIFO kthread, never from the context
   switch or an interrupt; per-cluster `vote_stats`
   ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md));
-- 0055: `mode=task`: a decaying per-task memory intensity, charged at
+- 0055 (experimental): `mode=task`: a decaying per-task memory intensity, charged at
   context switches and ticks (only stints of 1M cycles or more count as
   demand), so the request follows a memory-bound task to whichever
   cluster runs it, from the moment it is switched in;
@@ -316,9 +321,9 @@ Compile-tested only; the hardware test kit is
   follows changes down to ~1 ms apart (`min_interval_us` 1000 -> 2000);
   it applies a cluster's request only while that cluster is powered, so a
   held E-cluster request costs ~0.5 W at idle (shorter `e_hold_ms` and a
-  `e_delay_us` before an E request; `mode=auto` unchanged unless
-  `auto_e_hold=1`); `em_power` is the measured cost per level (0.8, 1.6,
-  2.3 W). Measured numbers in
+  `e_delay_us` before an E request; `mode=auto` too, `auto_e_hold=1` by
+  default); `em_power` is the measured cost per level (0.8, 1.6, 2.3 W).
+  Measured numbers in
   [docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#measured-pmp-behaviour-0058).
 
 ### Backports from mainline, patch 0040
