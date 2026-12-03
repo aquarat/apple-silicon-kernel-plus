@@ -21,11 +21,11 @@ leaves too little room for the picture is refused.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- msr.c | 49 +++++++++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 45 insertions(+), 4 deletions(-)
+ msr.c | 50 ++++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 46 insertions(+), 4 deletions(-)
 
 diff --git a/msr.c b/msr.c
-index eea97a0..8545969 100644
+index eea97a0..d7d35a5 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -168,6 +168,20 @@ static inline unsigned int v4l2_format_plane_stride(const struct v4l2_format_inf
@@ -49,7 +49,7 @@ index eea97a0..8545969 100644
  static int get_plane_offset(struct msr_frame *f,
  			    const struct v4l2_format_info *info,
  			    int plane)
-@@ -206,8 +220,21 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
+@@ -206,8 +220,22 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
  	}
  
  	for (i = 0; i < vb->num_planes; i++) {
@@ -63,7 +63,8 @@ index eea97a0..8545969 100644
 +		 */
 +		if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
 +			offset = vb->planes[i].data_offset;
-+			if (offset + f->pix.plane_fmt[i].sizeimage >
++			/* in 64 bits: a large offset must not wrap past the check */
++			if ((u64)offset + f->pix.plane_fmt[i].sizeimage >
 +			    vb2_plane_size(vb, i))
 +				return -EINVAL;
 +		} else {
@@ -73,7 +74,7 @@ index eea97a0..8545969 100644
  	}
  
  	/* Fill the remaining planes */
-@@ -218,8 +245,22 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
+@@ -218,8 +246,22 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
  	for (i = 0; i < ARRAY_SIZE(rbuf->dma_addrs); i++)
  		rbuf->dma_addrs[i] = dma_addrs[i];
  

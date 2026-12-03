@@ -352,7 +352,8 @@ static int msr_buf_prepare(struct vb2_buffer *vb)
 		 */
 		if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
 			offset = vb->planes[i].data_offset;
-			if (offset + f->pix.plane_fmt[i].sizeimage >
+			/* in 64 bits: a large offset must not wrap past the check */
+			if ((u64)offset + f->pix.plane_fmt[i].sizeimage >
 			    vb2_plane_size(vb, i))
 				return -EINVAL;
 		} else {

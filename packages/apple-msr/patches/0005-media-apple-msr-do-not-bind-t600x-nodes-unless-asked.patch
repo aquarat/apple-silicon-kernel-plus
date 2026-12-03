@@ -21,7 +21,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 10 insertions(+)
 
 diff --git a/msr.c b/msr.c
-index 858974a..6130e49 100644
+index cf99808..28a82a4 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -52,6 +52,9 @@ MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every j
@@ -34,7 +34,7 @@ index 858974a..6130e49 100644
  int msr_quality = 1;
  module_param_named(quality, msr_quality, int, 0644);
  MODULE_PARM_DESC(quality, "0 old filters and chroma path; 1 (default) Lanczos filters, native 4:2:0 chroma, cubic chroma upsampling, Cb/Cr offset fix");
-@@ -1025,6 +1028,13 @@ static int msr_probe(struct platform_device *pdev)
+@@ -1026,6 +1029,13 @@ static int msr_probe(struct platform_device *pdev)
  	if (!pdev->dev.of_node)
  		return -ENODEV;
  

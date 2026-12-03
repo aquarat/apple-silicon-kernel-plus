@@ -24,7 +24,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 74 insertions(+)
 
 diff --git a/msr.c b/msr.c
-index 8545969..1c4b8cc 100644
+index d7d35a5..3021f50 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -40,12 +40,21 @@ static void device_run(void *prv)
@@ -111,7 +111,7 @@ index 8545969..1c4b8cc 100644
  static const struct v4l2_m2m_ops msr_m2m_ops = {
  	.device_run = device_run,
  };
-@@ -867,6 +924,8 @@ static int msr_probe(struct platform_device *pdev)
+@@ -868,6 +925,8 @@ static int msr_probe(struct platform_device *pdev)
  	msr->dev = &pdev->dev;
  	spin_lock_init(&msr->ctrl_lock);
  	mutex_init(&msr->mutex);
@@ -120,7 +120,7 @@ index 8545969..1c4b8cc 100644
  
  	pm_runtime_enable(msr->dev);
  
-@@ -959,6 +1018,7 @@ static void msr_remove(struct platform_device *pdev)
+@@ -960,6 +1019,7 @@ static void msr_remove(struct platform_device *pdev)
  
  	v4l2_info(&msr->v4l2_dev, "Removing\n");
  
