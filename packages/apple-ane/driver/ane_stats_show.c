@@ -27,8 +27,9 @@
  * unavailable on ane_t6021). Lines are space-separated integers:
  *   seq submit_ns start_ns end_ns tasks rc tmst
  * seq is 2 * the submission ticket, committed by ane_stats_complete();
- * an in-flight slot carries an odd seq and is never printed, so torn
- * reads are impossible by construction. Format stays parseable:
+ * an in-flight slot carries an odd seq and is never printed, and the
+ * seq is read again after the fields, so a slot reused meanwhile is
+ * skipped rather than printed torn. Format stays parseable:
  * unknown keys pass through and unknown fields are skipped.
  */
 static int ane_timeline_show(struct seq_file *m, void *v)
@@ -57,6 +58,15 @@ static int ane_timeline_show(struct seq_file *m, void *v)
 
 		if (seq != 2ull * ticket)
 			continue; /* in flight or stale; never printed */
+		/*
+		 * The ring may have wrapped and the producer reused the slot
+		 * while the fields were read: it marks the slot odd before it
+		 * writes them, so a sequence still equal after the reads
+		 * means they belong to this ticket.
+		 */
+		smp_rmb();
+		if (ane_stats_atomic64_read(&e->seq) != seq)
+			continue;
 		seq_printf(m, "%llu %llu %llu %llu %u %u %llu\n",
 			   (unsigned long long)(2ull * ticket),
 			   (unsigned long long)submit,
