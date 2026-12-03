@@ -105,7 +105,7 @@ refers to it (a node attached by a changeset otherwise ends up with phandle
   from a powered-down block can hang the fabric); load it once per boot.
 
 `apple-msr-overlay.service` runs `msr-overlay-load` at boot, which loads the
-module only on a t6000/t6001/t8112 whose tree lacks the node. The package does not
+module only on a t8112 whose tree lacks the node. The package does not
 enable it:
 
     sudo systemctl enable --now apple-msr-overlay.service
