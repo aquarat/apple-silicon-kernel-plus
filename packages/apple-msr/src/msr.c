@@ -423,11 +423,45 @@ static void msr_buf_return_buffers(struct vb2_queue *q,
 	}
 }
 
+/*
+ * The largest scaling ratio, down or up, between source and destination
+ * in each direction is max_scaling_factor of the hardware description
+ * (msr_hw in msr-hw.c: 16, as the Asahi driver declares it; the step and
+ * inverse-step registers hold the ratio with 22 fraction bits in 32 bits,
+ * so it is also well inside what they can express). The scaler pairs the
+ * frames' widths and heights as configure_scaling() does; the crop and
+ * compose rectangles are not programmed, so they do not enter the ratio.
+ */
+static bool msr_ratio_ok(u32 src, u32 dst, u32 max)
+{
+	return src && dst && (u64)src <= (u64)dst * max && (u64)dst <= (u64)src * max;
+}
+
+/* Bring a destination dimension within the ratio limit of the source's */
+static u32 msr_limit_ratio(u32 dst, u32 src, u32 max)
+{
+	if (!src)
+		return dst;
+	return clamp_t(u64, dst, DIV_ROUND_UP(src, max), (u64)src * max);
+}
+
 static int msr_buf_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct msr_ctx *ctx = vb2_get_drv_priv(q);
 	struct msr_dev *msr = ctx->msr;
+	u32 max = msr->hw->max_scaling_factor;
 	int ret;
+
+	/* a later S_FMT of the source can leave a destination out of range */
+	if (!msr_ratio_ok(ctx->src.pix.width, ctx->dst.pix.width, max) ||
+	    !msr_ratio_ok(ctx->src.pix.height, ctx->dst.pix.height, max)) {
+		v4l2_dbg(debug, 1, &msr->v4l2_dev,
+			 "scaling %ux%u to %ux%u exceeds %u:1\n",
+			 ctx->src.pix.width, ctx->src.pix.height,
+			 ctx->dst.pix.width, ctx->dst.pix.height, max);
+		msr_buf_return_buffers(q, VB2_BUF_STATE_QUEUED);
+		return -EINVAL;
+	}
 
 	ret = pm_runtime_resume_and_get(msr->dev);
 	if (ret < 0) {
@@ -727,6 +761,19 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	}
 
 	hw->adjust_and_map_format(ctx, pix_fmt, V4L2_TYPE_IS_OUTPUT(f->type));
+
+	/*
+	 * The destination follows the source (set first, as m2m clients do):
+	 * keep it within the scaling ratio limit (msr_ratio_ok()). A source
+	 * set afterwards is not adjusted; streaming then refuses a pair out
+	 * of range.
+	 */
+	if (V4L2_TYPE_IS_CAPTURE(f->type)) {
+		pix_fmt->width = msr_limit_ratio(pix_fmt->width, ctx->src.pix.width,
+						 hw->max_scaling_factor);
+		pix_fmt->height = msr_limit_ratio(pix_fmt->height, ctx->src.pix.height,
+						  hw->max_scaling_factor);
+	}
 
 	v4l2_apply_frmsize_constraints(&pix_fmt->width, &pix_fmt->height, &frmsize);
 	v4l2_fill_pixfmt_mp_aligned(pix_fmt, pix_fmt->pixelformat,

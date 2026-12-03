@@ -457,11 +457,23 @@ static void configure_ase(struct msr_ctx *ctx)
 	msr_writel(ctx, 0x0, 0x16000);
 }
 
+/*
+ * V4L2_XFER_FUNC_DEFAULT stands for the colorspace's own transfer function,
+ * not for linear or "no gamma": resolve it before comparing frames and
+ * picking the gamma tables.
+ */
+static enum v4l2_xfer_func msr_xfer_func(const struct msr_frame *frm)
+{
+	if (frm->pix.xfer_func == V4L2_XFER_FUNC_DEFAULT)
+		return V4L2_MAP_XFER_FUNC_DEFAULT(frm->pix.colorspace);
+	return frm->pix.xfer_func;
+}
+
 static bool csc_needed(struct msr_frame *src, struct msr_frame *dst)
 {
 	if (src->pix.colorspace != dst->pix.colorspace)
 		return true;
-	if (src->pix.xfer_func != dst->pix.xfer_func)
+	if (msr_xfer_func(src) != msr_xfer_func(dst))
 		return true;
 	if (src->yuv != dst->yuv)
 		return true;
@@ -535,10 +547,10 @@ static void configure_colors(struct msr_ctx *ctx)
 	}
 
 	if (src->pix.colorspace == dst->pix.colorspace &&
-	    src->pix.xfer_func == dst->pix.xfer_func)
+	    msr_xfer_func(src) == msr_xfer_func(dst))
 		goto configure;
 
-	de_gamma = degamma_tlb[src->pix.xfer_func];
+	de_gamma = degamma_tlb[msr_xfer_func(src)];
 	if (de_gamma) {
 		config |= MSR_CM_DEGAMMA;
 		for (int c = 0; c < MSR_MAX_PLANES; c++)
@@ -546,7 +558,7 @@ static void configure_colors(struct msr_ctx *ctx)
 				  sizeof(u32), de_gamma, MSR_DEGAMMA_TLB_LEN);
 	}
 
-	en_gamma = engamma_tlb[dst->pix.xfer_func];
+	en_gamma = engamma_tlb[msr_xfer_func(dst)];
 	if (en_gamma) {
 		config |= MSR_CM_ENGAMMA;
 		for (int c = 0; c < MSR_MAX_PLANES; c++)

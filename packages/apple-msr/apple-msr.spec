@@ -105,7 +105,10 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
   interrupt handler claims a job before it looks up its context, so a run that is late
   for one job cannot fail the next one with the old context; new 0006
   limits frames to 16384 x 16384 (V4L2's 32-bit buffer sizes wrapped for
-  larger RGB frames while the hardware got the full size).
+  larger RGB frames while the hardware got the full size); new 0007
+  enforces the 16:1 scaling ratio limit (larger ratios were truncated in
+  the step registers); new 0008 resolves default transfer functions
+  before choosing the gamma stages.
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.3-1
 - t600x unsupported: on an M1 Max every job still times out with every
   switch, alone and combined. New 0005: t600x nodes are bound only with

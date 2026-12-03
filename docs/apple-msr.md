@@ -32,7 +32,7 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
    the `msr0`/`msr0_ase_core` power domains on the live tree by compatible
    and label and giving them a phandle if nothing referenced them before.
    No boot-image change; it refuses to run where the node exists.
-2. **Driver and device-tree bugs** (package patches 0001-0006, kernel
+2. **Driver and device-tree bugs** (package patches 0001-0008, kernel
    patch 0080):
    - 0080 (kernel, device tree): the t600x MSR interrupts are off by 100.
      The hardware (and Apple's device trees for t6001 and t6002, both dies)
@@ -74,6 +74,18 @@ t8112 and t8122. This project's kernel builds it (`CONFIG_VIDEO_APPLE_MSR=m`).
      `sizeimage` wrapped for large frames (RGBA at 32769 x 32768: 512 KiB)
      while the hardware was programmed with the full size. Width and
      height are now limited to 16384 (found in review, 7.3.4.4).
+   - 0007: the driver declared a maximum scaling factor of 16 but never
+     enforced it; larger ratios were truncated in the 32-bit step
+     registers. The destination is now kept within 16:1 of the source
+     when it is set, and streaming refuses a pair out of range (found in
+     review, 7.3.4.4).
+   - 0008: `V4L2_XFER_FUNC_DEFAULT` was compared and used as given, so a
+     conversion between colorspaces with default transfer functions
+     skipped both gamma stages. It is now resolved to the colorspace's
+     own transfer function first (found in review, 7.3.4.4). This changes
+     the output of such conversions (for example NV12 BT.709 to RGBA
+     sRGB with default transfer functions); the RGBA numbers below were
+     measured before it.
 
 ## Status: works on M2 (t8112); M1 Pro/Max/Ultra (t600x) unsupported
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 00:41:35 +0000
-Subject: [PATCH 6/6] media: apple: msr: limit frames to 16384 x 16384
+Subject: [PATCH 6/8] media: apple: msr: limit frames to 16384 x 16384
 
 The driver accepted frames up to 65536 x 65536, but V4L2's sizeimage
 is 32 bits: a 4-byte format at 32769 x 32768 needs 4295491584 bytes,

@@ -77,6 +77,14 @@ process until a restart.
   leaves no device whose jobs time out.
 - 0006: frames are limited to 16384 x 16384; above that V4L2's 32-bit
   buffer sizes could wrap while the hardware was given the full size.
+- 0007: the scaling ratio is limited to 16:1 down and 1:16 up in each
+  direction (the driver's `max_scaling_factor`): the destination size is
+  adjusted to the source's when it is set, and streaming refuses a pair
+  out of range. Before, larger ratios were truncated in the step
+  registers.
+- 0008: a default transfer function (`V4L2_XFER_FUNC_DEFAULT`) is taken
+  as the colorspace's own, so conversions between colorspaces apply the
+  gamma stages instead of skipping them.
 
 The t600x device trees' MSR interrupt numbers are wrong as well (off by
 100); that fix is a kernel patch (`packages/kernel/patches/0080-*`).

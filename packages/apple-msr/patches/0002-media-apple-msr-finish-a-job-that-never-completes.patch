@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 12:27:55 +0000
-Subject: [PATCH 2/6] media: apple: msr: finish a job that never completes
+Subject: [PATCH 2/8] media: apple: msr: finish a job that never completes
 
 The completion interrupt is requested IRQF_SHARED, and the handler
 dereferenced the current m2m context unconditionally: an interrupt with
