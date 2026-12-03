@@ -35,6 +35,8 @@ struct ane_device {
 	struct regmap *pmgr;
 
 	struct drm_mm mm;
+	struct drm_mm_node scratch_node;
+	struct page *scratch_page;
 	struct iommu_domain *domain;
 	unsigned long shift;
 	int irq;

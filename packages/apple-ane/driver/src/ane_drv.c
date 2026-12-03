@@ -54,6 +54,10 @@ MODULE_PARM_DESC(autosuspend_ms,
 #define CMD_BUF_BDX 0
 #define KRN_BUF_BDX 1
 
+static bool lab_scratch;
+module_param(lab_scratch, bool, 0400);
+MODULE_PARM_DESC(lab_scratch, "Map a private 16 KiB diagnostic page at the observed H13 SID15 IOVA");
+
 struct ane_bo {
 	struct drm_gem_object base;
 	struct list_head node;
@@ -799,6 +803,96 @@ static void ane_detach_genpd(struct ane_device *ane)
 	}
 }
 
+/* The page is owned by this driver and reserved in the same allocator as
+ * user BOs. Expose only this page, and only to a privileged, idle client. */
+static ssize_t lab_page_read(struct file *file, struct kobject *kobj,
+			     const struct bin_attribute *attr, char *buf,
+			     loff_t pos, size_t count)
+{
+	struct ane_device *ane = dev_get_drvdata(kobj_to_dev(kobj));
+	ssize_t ret = -EBUSY;
+
+	mutex_lock(&ane->engine_lock);
+	if (!atomic_read(&ane->client_open) && !atomic_read(&ane->wedged)) {
+		dma_rmb();
+		ret = memory_read_from_buffer(buf, count, &pos,
+					      page_address(ane->scratch_page), PAGE_SIZE);
+	}
+	mutex_unlock(&ane->engine_lock);
+	return ret;
+}
+
+static ssize_t lab_page_write(struct file *file, struct kobject *kobj,
+			      const struct bin_attribute *attr, char *buf,
+			      loff_t pos, size_t count)
+{
+	struct ane_device *ane = dev_get_drvdata(kobj_to_dev(kobj));
+	ssize_t ret = -EBUSY;
+
+	if (pos || count != PAGE_SIZE || (buf[0] != 0 && (u8)buf[0] != 0xa5) ||
+	    memchr_inv(buf, buf[0], count))
+		return -EINVAL;
+	mutex_lock(&ane->engine_lock);
+	if (!atomic_read(&ane->client_open) && !atomic_read(&ane->wedged)) {
+		memset(page_address(ane->scratch_page), buf[0], count);
+		dma_wmb();
+		ret = count;
+	}
+	mutex_unlock(&ane->engine_lock);
+	return ret;
+}
+static const BIN_ATTR_ADMIN_RW(lab_page, SZ_16K);
+
+static void ane_scratch_unmap(struct ane_device *ane)
+{
+	if (!ane->scratch_page)
+		return;
+	if (iommu_unmap(ane->domain, ane->scratch_node.start, PAGE_SIZE) == PAGE_SIZE)
+		__free_page(ane->scratch_page);
+	else
+		dev_err(ane->dev, "short scratch unmap: retaining backing page\n");
+	ane->scratch_page = NULL;
+	drm_mm_remove_node(&ane->scratch_node);
+}
+
+static int ane_scratch_init(struct ane_device *ane)
+{
+	struct drm_mm_node *node = &ane->scratch_node;
+	struct page *page;
+	int ret;
+
+	if (!lab_scratch)
+		return 0;
+	if (of_count_phandle_with_args(ane->dev->of_node, "iommus", "#iommu-cells") != 4 ||
+	    !of_machine_is_compatible("apple,j314c"))
+		return -EINVAL;
+	node->start = 0x7f100000;
+	node->size = PAGE_SIZE;
+	ret = drm_mm_reserve_node(&ane->mm, node);
+	if (ret)
+		return ret;
+	page = alloc_page(GFP_KERNEL | __GFP_ZERO);
+	if (!page) {
+		ret = -ENOMEM;
+		goto release_node;
+	}
+	ret = iommu_map(ane->domain, node->start, page_to_phys(page), PAGE_SIZE,
+			IOMMU_READ | IOMMU_WRITE | IOMMU_CACHE, GFP_KERNEL);
+	if (ret) {
+		__free_page(page);
+		goto release_node;
+	}
+	ane->scratch_page = page;
+	ret = sysfs_create_bin_file(&ane->dev->kobj, &bin_attr_lab_page);
+	if (ret)
+		ane_scratch_unmap(ane);
+	return ret;
+
+release_node:
+	drm_mm_remove_node(node);
+	return ret;
+}
+
 static int ane_attach_genpd(struct ane_device *ane)
 {
 	struct device *dev = ane->dev;
@@ -1002,11 +1096,19 @@ static int ane_platform_probe(struct platform_device *pdev)
 	err = ane_stats_init(ane);
 	if (err < 0)
 		goto put_pm;
+	err = ane_scratch_init(ane);
+	if (err)
+		goto free_stats;
 
 	/* Publish only after all state visible to SUBMIT is initialized. */
 	err = drm_dev_register(drm, 0);
-	if (err < 0)
+	if (err < 0) {
+		if (ane->scratch_page) {
+			sysfs_remove_bin_file(&dev->kobj, &bin_attr_lab_page);
+			ane_scratch_unmap(ane);
+		}
 		goto free_stats;
+	}
 
 	dev_info(dev, "loaded ane\n");
 
@@ -1036,6 +1138,8 @@ static void ane_platform_remove(struct platform_device *pdev)
 	 * DART TLBs, and no autosuspend may race the genpd detach. */
 	pm_runtime_get_sync(ane->dev);
 
+	if (ane->scratch_page)
+		sysfs_remove_bin_file(&ane->dev->kobj, &bin_attr_lab_page);
 	mutex_lock(&ane->engine_lock);
 	ane->removed = true;
 	drm_dev_unplug(&ane->drm);
@@ -1052,6 +1156,7 @@ static void ane_platform_remove(struct platform_device *pdev)
 
 	list_for_each_entry_safe(bo, tmp, &ane->bo_list, node)
 		ane_iommu_unmap_pages(ane, bo);
+	ane_scratch_unmap(ane);
 	drm_mm_takedown(&ane->mm);
 
 	ane_detach_genpd(ane);

@@ -8,14 +8,21 @@ See the [source decision](decisions/261202-121905-01-ane-driver.md),
 [DT and provenance](ane-device-tree.md) and [build instructions](../packages/apple-ane/README.md).
 It is out of tree; there is no upstream submission.
 
-**Hardware inference verified; fault-free operation not qualified.** The C port built with `W=1` against Fedora Asahi
+**Fault-free H13 inference verified for the 64-feature affine fixture with
+the opt-in scratch mapping.** The C port built with `W=1` against Fedora Asahi
 7.3.4 16K kernel development trees. The RPM contains sources only. The DT
 patch disables the new consumer, DARTs and SET domains.
 
-In the latest one-shot test, middle-bank SID 15 shared the ANE paging root.
+In the initial shared-table test, middle-bank SID 15 shared the ANE paging root.
 All six jobs produced exact results, but each generated one acknowledged
 `NO PMD FOR IOVA` fault at `0x7f100000`. See the
 [three lab patches and measured results](../packages/apple-ane/lab/README.md).
+
+With a private RW page at the fault address, two six-job suites passed
+with zero changed scratch bytes and zero fault IRQs. In the matched
+resident benchmark the ANE ran 10,438 inferences/s (p50/p95
+102.4/106.8 µs) at 878.4 µJ gross and 76.2 µJ above estimated idle
+per inference. The CPU was faster for this tiny layer.
 
 A separate J314c one-shot kernel booted successfully and observed all three
 DARTs. The lab provider uses a dedicated compatible with no generic fallback;

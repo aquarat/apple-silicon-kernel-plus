@@ -37,3 +37,12 @@ was added for `0x7f100000`. Six exact multiply/add jobs produced six IRQs and
 six `NO PMD FOR IOVA` reports at that address, one during each invocation.
 This replaced the earlier `NO TTBR` and the repeated interrupts; it did not
 resolve the underlying access. Sustained benchmarking was not qualified.
+
+**Scratch-page follow-up:** with the same three kernel patches and the
+updated client, `lab_enable=1 lab_scratch=1` reserves and maps one private
+16 KiB page at the observed `0x7f100000`. The root-only `lab_page` binary
+attribute accepts full-page fills of zeros or `0xa5` and reads back that
+page. It is absent by default. All twelve single-command invocations
+were bit-exact and left every byte unchanged. The full resident comparison
+ended at 503,052 ANE completions with zero shared DART fault IRQs. See the
+[scratch-page decision](../../../docs/decisions/261203-023833-01-h13-scratch-page.md).
