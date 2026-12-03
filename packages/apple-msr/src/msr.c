@@ -52,6 +52,9 @@ MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every j
 bool msr_macos_irq;
 module_param_named(macos_irq, msr_macos_irq, bool, 0444);
 MODULE_PARM_DESC(macos_irq, "enable only the known interrupt sources and acknowledge them");
+static bool msr_t600x;
+module_param_named(t600x, msr_t600x, bool, 0444);
+MODULE_PARM_DESC(t600x, "bind t6000/t6001/t6002 nodes (jobs time out there; for bring-up only)");
 int msr_quality = 1;
 module_param_named(quality, msr_quality, int, 0644);
 MODULE_PARM_DESC(quality, "0 old filters and chroma path; 1 (default) Lanczos filters, native 4:2:0 chroma, cubic chroma upsampling, Cb/Cr offset fix");
@@ -1001,6 +1004,13 @@ static int msr_probe(struct platform_device *pdev)
 
 	if (!pdev->dev.of_node)
 		return -ENODEV;
+
+	if (of_device_is_compatible(pdev->dev.of_node, "apple,t6000-msr") &&
+	    !msr_t600x) {
+		dev_info(&pdev->dev,
+			 "jobs do not complete on t600x yet; not binding (t600x=1 to try)\n");
+		return -ENODEV;
+	}
 
 	ret = msr_disable_multicore(&pdev->dev);
 	if (ret)

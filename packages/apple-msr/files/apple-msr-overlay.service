@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Adds the MSR scaler node on t6000/t6001/t8112 machines whose boot device tree
+# Adds the MSR scaler node on t8112 machines whose boot device tree
 # lacks it (see msr-overlay-load). Not enabled by the package:
 #   systemctl enable --now apple-msr-overlay.service
 [Unit]

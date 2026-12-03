@@ -42,3 +42,11 @@ driver does not perform.
   in private lab material. It may be revisited if the M1 Max bring-up needs it.
 - The DMA cache hints and tunables stay (register values recorded as interface
   facts with their provenance; off by default).
+
+## Update (2026-12-03)
+
+- The M1 Max session tried every switch, alone and combined, and a private
+  lab build with the power-estimator programming: no job completed. The
+  estimator programming is therefore not revisited for the package.
+- t600x is marked unsupported: the driver binds `apple,t6000-msr` only with
+  `t600x=1`, and the overlay service acts on t8112 only.
