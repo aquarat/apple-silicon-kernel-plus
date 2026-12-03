@@ -72,10 +72,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |    4 +
  drivers/soc/apple/Makefile             |    1 +
- drivers/soc/apple/cpu-memvote-engine.c | 1231 ++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote-engine.c | 1248 ++++++++++++++++++++++++
  drivers/soc/apple/cpu-memvote.c        |   68 +-
  drivers/soc/apple/cpu-memvote.h        |   52 +
- 5 files changed, 1348 insertions(+), 8 deletions(-)
+ 5 files changed, 1365 insertions(+), 8 deletions(-)
  create mode 100644 drivers/soc/apple/cpu-memvote-engine.c
  create mode 100644 drivers/soc/apple/cpu-memvote.h
 
@@ -105,10 +105,10 @@ index 6d16e2975..cfb837721 100644
 +apple-cpu-memvote-y += cpu-memvote-engine.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
 new file mode 100644
-index 000000000..667ad6520
+index 000000000..bde9932b3
 --- /dev/null
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -0,0 +1,1231 @@
+@@ -0,0 +1,1248 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR MIT
 +/*
 + * Apple SoC CPU cluster memory-bandwidth votes: the event-driven engine
@@ -599,13 +599,20 @@ index 000000000..667ad6520
 +	kthread_mod_delayed_work(x->kw, &x->vote_work, 0);
 +}
 +
-+static void mvx_track(struct mvx *x, struct mvx_cluster *c, u64 now)
++static void mvx_track(struct mvx *x, struct mvx_cluster *c)
 +{
 +	unsigned long flags;
 +	unsigned int s;
++	u64 now;
 +	u32 agg;
 +
 +	spin_lock_irqsave(&x->stat_lock, flags);
++	/*
++	 * Read the clock under the lock: mode=auto calls this without
++	 * vote_lock, so a time taken before the lock could be older than an
++	 * agg_t stored meanwhile.
++	 */
++	now = mvx_now();
 +	agg = c->auto_kbps;
 +	for (s = 0; s < MVX_NR_SRC; s++)
 +		agg = max(agg, READ_ONCE(c->src[s].applied));
@@ -629,7 +636,7 @@ index 000000000..667ad6520
 +	spin_lock_irqsave(&x->stat_lock, flags);
 +	x->cl[cl].auto_kbps = kbps;
 +	spin_unlock_irqrestore(&x->stat_lock, flags);
-+	mvx_track(x, &x->cl[cl], mvx_now());
++	mvx_track(x, &x->cl[cl]);
 +}
 +
 +/* vote_lock held */
@@ -655,7 +662,7 @@ index 000000000..667ad6520
 +	/* the source may have wanted less meanwhile */
 +	if ((u32)atomic_read(&v->want) < kbps)
 +		WRITE_ONCE(v->below_since, now);
-+	mvx_track(x, c, now);
++	mvx_track(x, c);
 +	return true;
 +}
 +
@@ -997,9 +1004,18 @@ index 000000000..667ad6520
 +		mvx_arm(x, want & ~x->armed, period);
 +
 +	if (x->armed & MVX_FAST) {
++		unsigned int i;
++
 +		mvx_release_counters(x, false);
 +		mvx_create_counters(x);
 +		mvx_refresh_freq(x, false);
++		/*
++		 * bw_kbps, freq_pct, min_cpus or the frequency map may have
++		 * changed: a cluster whose bound count and frequency stay the
++		 * same would otherwise keep its old request
++		 */
++		for (i = 0; i < x->n_cl; i++)
++			mvx_eval_fast(x, &x->cl[i]);
 +	}
 +}
 +
@@ -1086,7 +1102,8 @@ index 000000000..667ad6520
 +		agg = c->agg;
 +		auto_kbps = c->auto_kbps;
 +		agg_changes = c->agg_changes;
-+		agg_ns = c->agg_ns + (agg ? now - c->agg_t : 0);
++		/* the clock under the lock too: mode=auto updates agg_t without vote_lock */
++		agg_ns = c->agg_ns + (agg ? mvx_now() - c->agg_t : 0);
 +		spin_unlock_irqrestore(&x->stat_lock, flags);
 +
 +		n += sysfs_emit_at(buf, n,

@@ -85,7 +85,7 @@ index cfb837721..a2c97e3f1 100644
 -apple-cpu-memvote-y += cpu-memvote-engine.o
 +apple-cpu-memvote-y += cpu-memvote-engine.o cpu-memvote-hint.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index ab6c0080a..76ba6e73f 100644
+index d48699e73..2fc8bad7f 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -23,7 +23,10 @@
@@ -198,7 +198,7 @@ index ab6c0080a..76ba6e73f 100644
  }
  
  static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
-@@ -932,7 +962,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
+@@ -939,7 +969,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
  		p |= MVX_P_FREQ;
  	if (armed & MVX_CPUFREQ)
  		p |= MVX_P_IDLE;
@@ -207,7 +207,7 @@ index ab6c0080a..76ba6e73f 100644
  		p |= MVX_P_SWITCH;
  	return p;
  }
-@@ -946,6 +976,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -953,6 +983,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  		static_branch_disable(&mvx_cpufreq_key);
  	if (off & MVX_TASK)
  		static_branch_disable(&mvx_task_key);
@@ -218,7 +218,7 @@ index ab6c0080a..76ba6e73f 100644
  	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
  		if (!(need & i))
  			mvx_probe_off(x, i);
-@@ -972,6 +1006,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -979,6 +1013,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
  		}
  	}
@@ -236,7 +236,7 @@ index ab6c0080a..76ba6e73f 100644
  	cpus_read_unlock();
  	WRITE_ONCE(x->armed, keep);
  	mvx_kick_worker(x);
-@@ -1006,6 +1051,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -1013,6 +1058,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		else
  			static_branch_enable(&mvx_task_key);
  	}
@@ -251,7 +251,7 @@ index ab6c0080a..76ba6e73f 100644
  	/* no fast policy came up after all: take its common part down again */
  	if (fast && !(on & MVX_FAST)) {
  		mvx_probe_off(x, MVX_P_FREQ);
-@@ -1026,6 +1079,8 @@ static unsigned int mvx_settings(void)
+@@ -1033,6 +1086,8 @@ static unsigned int mvx_settings(void)
  		w |= MVX_CPUFREQ;
  	if (t.mode == MEMVOTE_TASK)
  		w |= MVX_TASK;
@@ -260,7 +260,7 @@ index ab6c0080a..76ba6e73f 100644
  	return w;
  }
  
-@@ -1054,6 +1109,9 @@ static void mvx_reconfigure(struct mvx *x)
+@@ -1070,6 +1125,9 @@ static void mvx_reconfigure(struct mvx *x)
  	/* mpkc, task_tau_kcyc, task_min_kcyc may have changed */
  	if (x->armed & MVX_TASK)
  		mvx_refresh_task(x);
@@ -270,7 +270,7 @@ index ab6c0080a..76ba6e73f 100644
  }
  
  static void mvx_maint(struct work_struct *work)
-@@ -1106,6 +1164,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
+@@ -1122,6 +1180,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
  	pc->offline = true;
  	WRITE_ONCE(pc->ev_dead, true);
  	mvx_cpu_set_bound(x, pc, false);
@@ -278,7 +278,7 @@ index ab6c0080a..76ba6e73f 100644
  	local_irq_restore(flags);
  	return 0;
  }
-@@ -1143,9 +1202,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1160,9 +1219,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		spin_unlock_irqrestore(&x->stat_lock, flags);
  
  		n += sysfs_emit_at(buf, n,
@@ -291,7 +291,7 @@ index ab6c0080a..76ba6e73f 100644
  				   div_u64(agg_ns, NSEC_PER_MSEC), auto_kbps);
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
-@@ -1389,6 +1449,7 @@ void mvx_module_exit(void)
+@@ -1406,6 +1466,7 @@ void mvx_module_exit(void)
  
  	if (mvx_hp_state > 0)
  		cpuhp_remove_multi_state(mvx_hp_state);
