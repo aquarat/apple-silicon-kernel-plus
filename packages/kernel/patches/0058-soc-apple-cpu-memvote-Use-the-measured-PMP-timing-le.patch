@@ -127,7 +127,7 @@ index 38429fe0b..ca2b560fb 100644
  bool mvx_em_enabled(void)
  {
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index 7d29c3ac7..6adfb929a 100644
+index 7e2b88d6c..bd1f5a5b0 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -36,7 +36,11 @@
@@ -193,16 +193,16 @@ index 7d29c3ac7..6adfb929a 100644
  MODULE_PARM_DESC(min_interval_us,
  		 "cpufreq, task, hints: at least this long between two changes of a cluster's request");
  module_param(confirm_ticks, uint, 0644);
-@@ -383,6 +407,8 @@ static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
+@@ -388,6 +412,8 @@ static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
  
  	if (want < applied && old >= applied)
  		WRITE_ONCE(v->below_since, now);
 +	if (want > applied && old <= applied)
 +		WRITE_ONCE(v->above_since, now);
+ 	atomic_xchg(&v->want, want);
+ 	applied = READ_ONCE(v->applied);
  	if (want > applied && irq_work_queue(&x->kick))
- 		this_cpu_inc(x->cpu->kicks);
- }
-@@ -798,13 +824,15 @@ static void mvx_vote_work(struct kthread_work *work)
+@@ -813,13 +839,15 @@ static void mvx_vote_work(struct kthread_work *work)
  {
  	struct mvx *x = container_of(work, struct mvx, vote_work.work);
  	struct memvote_tunables t;
@@ -221,7 +221,7 @@ index 7d29c3ac7..6adfb929a 100644
  	gap = (u64)READ_ONCE(min_interval_us) * NSEC_PER_USEC;
  	ready = apple_pmp_dvfs_ready(x->report);
  
-@@ -813,6 +841,7 @@ static void mvx_vote_work(struct kthread_work *work)
+@@ -828,6 +856,7 @@ static void mvx_vote_work(struct kthread_work *work)
  	x->worker_runs++;
  	for (i = 0; i < x->n_cl; i++) {
  		struct mvx_cluster *c = &x->cl[i];
@@ -229,7 +229,7 @@ index 7d29c3ac7..6adfb929a 100644
  
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
-@@ -824,11 +853,14 @@ static void mvx_vote_work(struct kthread_work *work)
+@@ -840,11 +869,14 @@ static void mvx_vote_work(struct kthread_work *work)
  			 */
  			bool split = s == MVX_SRC_FAST && t.mode == MEMVOTE_CPUFREQ;
  			u64 conf = split ? READ_ONCE(v->confirm_ns) + hold : 0;
@@ -245,7 +245,7 @@ index 7d29c3ac7..6adfb929a 100644
  			if (want == v->applied) {
  				/* the atomic side does not kick for less: look again */
  				if (v->applied)
-@@ -965,6 +997,22 @@ static void mvx_release_counters(struct mvx *x, bool all)
+@@ -981,6 +1013,22 @@ static void mvx_release_counters(struct mvx *x, bool all)
  	}
  }
  
@@ -268,7 +268,7 @@ index 7d29c3ac7..6adfb929a 100644
  /*
   * The scheduler's reference frequency (arch_scale_freq_ref(), what CPU
   * capacity and the energy model are scaled to), and the current one: the
-@@ -1297,11 +1345,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1319,11 +1367,11 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		spin_unlock_irqrestore(&x->stat_lock, flags);
  
  		n += sysfs_emit_at(buf, n,
@@ -282,7 +282,7 @@ index 7d29c3ac7..6adfb929a 100644
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
  			u64 held = v->ns_high + (v->applied ? now - v->t_high : 0);
-@@ -1462,6 +1510,7 @@ struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n
+@@ -1484,6 +1532,7 @@ struct mvx *mvx_create(struct device *dev, struct device *report, unsigned int n
  		}
  	}
  

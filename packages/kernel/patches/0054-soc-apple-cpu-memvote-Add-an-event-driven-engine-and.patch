@@ -72,10 +72,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |    4 +
  drivers/soc/apple/Makefile             |    1 +
- drivers/soc/apple/cpu-memvote-engine.c | 1248 ++++++++++++++++++++++++
+ drivers/soc/apple/cpu-memvote-engine.c | 1256 ++++++++++++++++++++++++
  drivers/soc/apple/cpu-memvote.c        |   68 +-
  drivers/soc/apple/cpu-memvote.h        |   52 +
- 5 files changed, 1365 insertions(+), 8 deletions(-)
+ 5 files changed, 1373 insertions(+), 8 deletions(-)
  create mode 100644 drivers/soc/apple/cpu-memvote-engine.c
  create mode 100644 drivers/soc/apple/cpu-memvote.h
 
@@ -105,10 +105,10 @@ index 6d16e2975..cfb837721 100644
 +apple-cpu-memvote-y += cpu-memvote-engine.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
 new file mode 100644
-index 000000000..bde9932b3
+index 000000000..fa706479c
 --- /dev/null
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
-@@ -0,0 +1,1248 @@
+@@ -0,0 +1,1256 @@
 +// SPDX-License-Identifier: GPL-2.0-only OR MIT
 +/*
 + * Apple SoC CPU cluster memory-bandwidth votes: the event-driven engine
@@ -436,17 +436,24 @@ index 000000000..bde9932b3
 +}
 +
 +/*
-+ * The xchg is a full barrier before reading "applied"; mvx_apply() has one
-+ * between storing "applied" and reading "want". So either this side sees the
-+ * kthread's new level, or the kthread sees this want and looks again.
++ * Under the cluster's eval_lock (the only writer of a source's want while
++ * the engine is armed). The transition time is stored before the new want:
++ * the xchg orders the two, and the kthread reads want with acquire before
++ * the time, so it never pairs a new want with an older transition's time.
++ * The xchg is also a full barrier before reading "applied" again;
++ * mvx_apply() has one between storing "applied" and reading "want". So
++ * either this side sees the kthread's new level, or the kthread sees this
++ * want and looks again.
 + */
 +static void mvx_src_want(struct mvx *x, struct mvx_src *v, u32 want, u64 now)
 +{
-+	u32 old = atomic_xchg(&v->want, want);
++	u32 old = atomic_read(&v->want);
 +	u32 applied = READ_ONCE(v->applied);
 +
 +	if (want < applied && old >= applied)
 +		WRITE_ONCE(v->below_since, now);
++	atomic_xchg(&v->want, want);
++	applied = READ_ONCE(v->applied);
 +	if (want > applied && irq_work_queue(&x->kick))
 +		this_cpu_inc(x->cpu->kicks);
 +}
@@ -688,7 +695,8 @@ index 000000000..bde9932b3
 +
 +		for (s = 0; s < MVX_NR_SRC; s++) {
 +			struct mvx_src *v = &c->src[s];
-+			u32 want = ready ? atomic_read(&v->want) : 0;
++			/* acquire: pairs with the xchg in mvx_src_want() */
++			u32 want = ready ? atomic_read_acquire(&v->want) : 0;
 +			/*
 +			 * mode=cpufreq: a request is kept for hold_ms after its
 +			 * last confirmed (sustained) demand, otherwise only for

@@ -82,7 +82,7 @@ index 7304a5cf1..6767b0a80 100644
  endmenu
  
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index bde9932b3..d48699e73 100644
+index fa706479c..21d577627 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -13,8 +13,17 @@
@@ -188,7 +188,7 @@ index bde9932b3..d48699e73 100644
  
  /*
   * freq_map: "pct:kbps[,pct:kbps...]", ascending: a memory-bound cluster at
-@@ -409,6 +447,69 @@ static bool mvx_cpufreq_bound(struct mvx *x, struct mvx_cpu *pc, u64 dc, u64 dm,
+@@ -416,6 +454,69 @@ static bool mvx_cpufreq_bound(struct mvx *x, struct mvx_cpu *pc, u64 dc, u64 dm,
  	return dc * 100000000ULL >= (u64)t->busy_pct * dt * khz;
  }
  
@@ -258,7 +258,7 @@ index bde9932b3..d48699e73 100644
  /* Overflow of a CPU's cycle counter: ~tick_kcyc thousand cycles of CPU time */
  static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struct pt_regs *regs)
  {
-@@ -434,7 +535,13 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
+@@ -441,7 +542,13 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
  	pc->stale = false;
  
  	memvote_get_tunables(&t);
@@ -273,7 +273,7 @@ index bde9932b3..d48699e73 100644
  		bool bound = mvx_cpufreq_bound(x, pc, dc, dm, dt, &t);
  
  		pc->streak = bound ? min_t(unsigned int, pc->streak + 1, U16_MAX) : 0;
-@@ -445,6 +552,40 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
+@@ -452,6 +559,40 @@ static void mvx_tick(struct perf_event *ev, struct perf_sample_data *data, struc
  	}
  }
  
@@ -314,7 +314,7 @@ index bde9932b3..d48699e73 100644
  static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
  {
  	struct mvx *x = data;
-@@ -761,6 +902,9 @@ static int mvx_probe_on(struct mvx *x, unsigned int p)
+@@ -769,6 +910,9 @@ static int mvx_probe_on(struct mvx *x, unsigned int p)
  	case MVX_P_IDLE:
  		ret = register_trace_cpu_idle(mvx_cpu_idle, x);
  		break;
@@ -324,7 +324,7 @@ index bde9932b3..d48699e73 100644
  	}
  	if (ret)
  		dev_warn_once(x->dev, "tracepoint probe %#x: %d\n", p, ret);
-@@ -780,6 +924,9 @@ static void mvx_probe_off(struct mvx *x, unsigned int p)
+@@ -788,6 +932,9 @@ static void mvx_probe_off(struct mvx *x, unsigned int p)
  	case MVX_P_IDLE:
  		unregister_trace_cpu_idle(mvx_cpu_idle, x);
  		break;
@@ -334,7 +334,7 @@ index bde9932b3..d48699e73 100644
  	}
  	x->probes &= ~p;
  }
-@@ -792,6 +939,8 @@ static unsigned int mvx_probes_for(unsigned int armed)
+@@ -800,6 +947,8 @@ static unsigned int mvx_probes_for(unsigned int armed)
  		p |= MVX_P_FREQ;
  	if (armed & MVX_CPUFREQ)
  		p |= MVX_P_IDLE;
@@ -343,7 +343,7 @@ index bde9932b3..d48699e73 100644
  	return p;
  }
  
-@@ -802,7 +951,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -810,7 +959,9 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  
  	if (off & MVX_CPUFREQ)
  		static_branch_disable(&mvx_cpufreq_key);
@@ -354,7 +354,7 @@ index bde9932b3..d48699e73 100644
  		if (!(need & i))
  			mvx_probe_off(x, i);
  	/* no probe or disabled branch of the hot paths runs any more */
-@@ -816,6 +967,7 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -824,6 +975,7 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  		for_each_possible_cpu(cpu) {
  			per_cpu_ptr(x->cpu, cpu)->bound = false;
  			per_cpu_ptr(x->cpu, cpu)->streak = 0;
@@ -362,7 +362,7 @@ index bde9932b3..d48699e73 100644
  		}
  		for (i = 0; i < x->n_cl; i++) {
  			struct mvx_src *v = &x->cl[i].src[MVX_SRC_FAST];
-@@ -854,6 +1006,13 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -862,6 +1014,13 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		else
  			static_branch_enable(&mvx_cpufreq_key);
  	}
@@ -376,7 +376,7 @@ index bde9932b3..d48699e73 100644
  	/* no fast policy came up after all: take its common part down again */
  	if (fast && !(on & MVX_FAST)) {
  		mvx_probe_off(x, MVX_P_FREQ);
-@@ -872,6 +1031,8 @@ static unsigned int mvx_settings(void)
+@@ -880,6 +1039,8 @@ static unsigned int mvx_settings(void)
  	memvote_get_tunables(&t);
  	if (t.mode == MEMVOTE_CPUFREQ)
  		w |= MVX_CPUFREQ;
@@ -385,7 +385,7 @@ index bde9932b3..d48699e73 100644
  	return w;
  }
  
-@@ -906,6 +1067,9 @@ static void mvx_reconfigure(struct mvx *x)
+@@ -914,6 +1075,9 @@ static void mvx_reconfigure(struct mvx *x)
  		for (i = 0; i < x->n_cl; i++)
  			mvx_eval_fast(x, &x->cl[i]);
  	}

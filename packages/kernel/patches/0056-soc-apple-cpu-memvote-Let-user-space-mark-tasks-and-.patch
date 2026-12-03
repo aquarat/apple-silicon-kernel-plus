@@ -46,11 +46,11 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
  drivers/soc/apple/Kconfig              |   3 +-
  drivers/soc/apple/Makefile             |   2 +-
- drivers/soc/apple/cpu-memvote-engine.c |  77 +++++-
+ drivers/soc/apple/cpu-memvote-engine.c |  91 ++++++-
  drivers/soc/apple/cpu-memvote-hint.c   | 344 +++++++++++++++++++++++++
  drivers/soc/apple/cpu-memvote.c        |   5 +-
  drivers/soc/apple/cpu-memvote.h        |  10 +
- 6 files changed, 429 insertions(+), 12 deletions(-)
+ 6 files changed, 443 insertions(+), 12 deletions(-)
  create mode 100644 drivers/soc/apple/cpu-memvote-hint.c
 
 diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
@@ -85,7 +85,7 @@ index cfb837721..a2c97e3f1 100644
 -apple-cpu-memvote-y += cpu-memvote-engine.o
 +apple-cpu-memvote-y += cpu-memvote-engine.o cpu-memvote-hint.o
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index d48699e73..2fc8bad7f 100644
+index 21d577627..165d92bf2 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -23,7 +23,10 @@
@@ -161,10 +161,21 @@ index d48699e73..2fc8bad7f 100644
  {
  	mutex_lock(&mvx_active_lock);
  	mvx_changed(mvx_active);
-@@ -416,6 +423,27 @@ static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
+@@ -423,6 +430,35 @@ static void mvx_cpu_set_bound(struct mvx *x, struct mvx_cpu *pc, bool bound)
  	mvx_eval_fast(x, c);
  }
  
++/* Any context: the cluster's hint request from its hinted CPUs and hint_kbps */
++static void mvx_eval_hint(struct mvx *x, struct mvx_cluster *c)
++{
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&c->eval_lock, flags);
++	mvx_src_want(x, &c->src[MVX_SRC_HINT], atomic_read(&c->nhinted) > 0 ? mvx_hint_kbps() : 0,
++		     mvx_now());
++	raw_spin_unlock_irqrestore(&c->eval_lock, flags);
++}
++
 +/* hint=1: on the CPU itself, interrupts off */
 +static void mvx_cpu_set_hinted(struct mvx *x, struct mvx_cpu *pc, bool hinted)
 +{
@@ -180,16 +191,13 @@ index d48699e73..2fc8bad7f 100644
 +		atomic_inc(&c->nhinted);
 +	else
 +		atomic_dec(&c->nhinted);
-+	raw_spin_lock(&c->eval_lock);
-+	mvx_src_want(x, &c->src[MVX_SRC_HINT], atomic_read(&c->nhinted) > 0 ? mvx_hint_kbps() : 0,
-+		     mvx_now());
-+	raw_spin_unlock(&c->eval_lock);
++	mvx_eval_hint(x, c);
 +}
 +
  /* Counter values on this CPU; interrupts off */
  static int mvx_read(struct mvx_cpu *pc, u64 *cyc, u64 *miss)
  {
-@@ -584,6 +612,8 @@ static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
+@@ -591,6 +627,8 @@ static void mvx_sched_switch(void *data, bool preempt, struct task_struct *prev,
  		/* a known memory-bound task asks at once, wherever it runs now */
  		mvx_cpu_set_bound(x, pc, mvx_task_bound(x, next));
  	}
@@ -198,7 +206,7 @@ index d48699e73..2fc8bad7f 100644
  }
  
  static void mvx_cpu_frequency(void *data, unsigned int khz, unsigned int cpu)
-@@ -939,7 +969,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
+@@ -947,7 +985,7 @@ static unsigned int mvx_probes_for(unsigned int armed)
  		p |= MVX_P_FREQ;
  	if (armed & MVX_CPUFREQ)
  		p |= MVX_P_IDLE;
@@ -207,7 +215,7 @@ index d48699e73..2fc8bad7f 100644
  		p |= MVX_P_SWITCH;
  	return p;
  }
-@@ -953,6 +983,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -961,6 +999,10 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  		static_branch_disable(&mvx_cpufreq_key);
  	if (off & MVX_TASK)
  		static_branch_disable(&mvx_task_key);
@@ -218,7 +226,7 @@ index d48699e73..2fc8bad7f 100644
  	for (i = MVX_P_FREQ; i <= MVX_P_LAST; i <<= 1)
  		if (!(need & i))
  			mvx_probe_off(x, i);
-@@ -979,6 +1013,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
+@@ -987,6 +1029,17 @@ static void mvx_disarm(struct mvx *x, unsigned int off, bool drop_now)
  			WRITE_ONCE(v->below_since, drop_now ? 0 : now);
  		}
  	}
@@ -236,7 +244,7 @@ index d48699e73..2fc8bad7f 100644
  	cpus_read_unlock();
  	WRITE_ONCE(x->armed, keep);
  	mvx_kick_worker(x);
-@@ -1013,6 +1058,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
+@@ -1021,6 +1074,14 @@ static void mvx_arm(struct mvx *x, unsigned int on, u64 period)
  		else
  			static_branch_enable(&mvx_task_key);
  	}
@@ -251,7 +259,7 @@ index d48699e73..2fc8bad7f 100644
  	/* no fast policy came up after all: take its common part down again */
  	if (fast && !(on & MVX_FAST)) {
  		mvx_probe_off(x, MVX_P_FREQ);
-@@ -1033,6 +1086,8 @@ static unsigned int mvx_settings(void)
+@@ -1041,6 +1102,8 @@ static unsigned int mvx_settings(void)
  		w |= MVX_CPUFREQ;
  	if (t.mode == MEMVOTE_TASK)
  		w |= MVX_TASK;
@@ -260,17 +268,23 @@ index d48699e73..2fc8bad7f 100644
  	return w;
  }
  
-@@ -1070,6 +1125,9 @@ static void mvx_reconfigure(struct mvx *x)
+@@ -1078,6 +1141,15 @@ static void mvx_reconfigure(struct mvx *x)
  	/* mpkc, task_tau_kcyc, task_min_kcyc may have changed */
  	if (x->armed & MVX_TASK)
  		mvx_refresh_task(x);
 +	/* hinted cgroups that appeared, or were removed and created again */
-+	if (x->armed & MVX_HINT)
++	if (x->armed & MVX_HINT) {
++		unsigned int i;
++
 +		mvx_hint_refresh(true);
++		/* hint_kbps may have changed: CPUs that stay hinted do not ask again */
++		for (i = 0; i < x->n_cl; i++)
++			mvx_eval_hint(x, &x->cl[i]);
++	}
  }
  
  static void mvx_maint(struct work_struct *work)
-@@ -1122,6 +1180,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
+@@ -1130,6 +1202,7 @@ static int mvx_cpu_offline(unsigned int cpu, struct hlist_node *node)
  	pc->offline = true;
  	WRITE_ONCE(pc->ev_dead, true);
  	mvx_cpu_set_bound(x, pc, false);
@@ -278,7 +292,7 @@ index d48699e73..2fc8bad7f 100644
  	local_irq_restore(flags);
  	return 0;
  }
-@@ -1160,9 +1219,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
+@@ -1168,9 +1241,10 @@ static ssize_t vote_stats_show(struct device *dev, struct device_attribute *attr
  		spin_unlock_irqrestore(&x->stat_lock, flags);
  
  		n += sysfs_emit_at(buf, n,
@@ -291,7 +305,7 @@ index d48699e73..2fc8bad7f 100644
  				   div_u64(agg_ns, NSEC_PER_MSEC), auto_kbps);
  		for (s = 0; s < MVX_NR_SRC; s++) {
  			struct mvx_src *v = &c->src[s];
-@@ -1406,6 +1466,7 @@ void mvx_module_exit(void)
+@@ -1414,6 +1488,7 @@ void mvx_module_exit(void)
  
  	if (mvx_hp_state > 0)
  		cpuhp_remove_multi_state(mvx_hp_state);
