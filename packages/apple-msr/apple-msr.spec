@@ -101,7 +101,8 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %changelog
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.4-1
 - Review fixes: 0001's data_offset check is done in 64 bits (a large
-  offset wrapped past it); 0002's watchdog numbers the jobs, so a run that is late
+  offset wrapped past it); 0002's watchdog numbers the jobs, and the
+  interrupt handler claims a job before it looks up its context, so a run that is late
   for one job cannot fail the next one with the old context; new 0006
   limits frames to 16384 x 16384 (V4L2's 32-bit buffer sizes wrapped for
   larger RGB frames while the hardware got the full size).

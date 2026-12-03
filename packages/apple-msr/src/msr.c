@@ -147,18 +147,23 @@ static void end_job(struct msr_ctx *ctx, enum vb2_buffer_state state)
 static irqreturn_t msr_irq_handler(int irq, void *prv)
 {
 	struct msr_dev *msr = prv;
-	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
 	enum vb2_buffer_state state;
+	struct msr_ctx *ctx;
 
 	/*
 	 * The line is requested IRQF_SHARED and the block is idle between
 	 * jobs: with no job running there is nothing to finish (and no
 	 * context to dereference). job_active also settles a race with the
-	 * watchdog: whoever clears it finishes the job.
+	 * watchdog: whoever clears it finishes the job. Claim the job first
+	 * and only then look up its context, so the context is that of the
+	 * job claimed, not of one the watchdog finished meanwhile.
 	 */
-	if (!ctx || !atomic_xchg(&msr->job_active, 0))
+	if (!atomic_read(&msr->job_active) || !atomic_xchg(&msr->job_active, 0))
 		return IRQ_NONE;
 	cancel_delayed_work(&msr->watchdog);
+	ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
+	if (WARN_ON_ONCE(!ctx))
+		return IRQ_HANDLED;
 
 	if (msr->hw->handle_irq(msr))
 		state = VB2_BUF_STATE_DONE;

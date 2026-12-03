@@ -140,7 +140,7 @@ index 2d6106b..e6a3ecd 100644
  /* XXX: what does 1 do? */
  #define MSR_TIMEOUT_MILLIS(t)	FIELD_PREP(GENMASK(31, 1), (t) * 200000)
 diff --git a/msr.c b/msr.c
-index 3021f50..7c6abc3 100644
+index f9ebf76..8d8138d 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -16,7 +16,9 @@
@@ -216,7 +216,7 @@ index 3021f50..7c6abc3 100644
  static void device_run(void *prv)
  {
  	struct msr_ctx *ctx = prv;
-@@ -131,8 +189,8 @@ static void msr_watchdog(struct work_struct *work)
+@@ -136,8 +194,8 @@ static void msr_watchdog(struct work_struct *work)
  		return;
  	/* the job is ours to finish, so it is still the current one */
  	ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
@@ -227,7 +227,7 @@ index 3021f50..7c6abc3 100644
  	writel(0, msr->base + 0x18);
  	writel(1, msr->base + 0x4);
  	writel(0, msr->base + 0x4);
-@@ -903,6 +961,55 @@ static int msr_disable_multicore(struct device *dev)
+@@ -908,6 +966,55 @@ static int msr_disable_multicore(struct device *dev)
  	return 0;
  }
  
@@ -283,7 +283,7 @@ index 3021f50..7c6abc3 100644
  static int msr_probe(struct platform_device *pdev)
  {
  	struct msr_dev *msr;
-@@ -928,6 +1035,14 @@ static int msr_probe(struct platform_device *pdev)
+@@ -933,6 +1040,14 @@ static int msr_probe(struct platform_device *pdev)
  	atomic_set(&msr->job_active, 0);
  	INIT_DELAYED_WORK(&msr->watchdog, msr_watchdog);
  
@@ -298,7 +298,7 @@ index 3021f50..7c6abc3 100644
  	pm_runtime_enable(msr->dev);
  
  	msr->base = devm_platform_ioremap_resource_byname(pdev, "base");
-@@ -983,6 +1098,11 @@ static int msr_probe(struct platform_device *pdev)
+@@ -988,6 +1103,11 @@ static int msr_probe(struct platform_device *pdev)
  	if (ret < 0)
  		goto rel_m2m;
  
@@ -310,7 +310,7 @@ index 3021f50..7c6abc3 100644
  	msr->hw->get_version(msr);
  
  	v4l2_info(&msr->v4l2_dev, "HW Version: %x\n", msr->version);
-@@ -1029,12 +1149,24 @@ static void msr_remove(struct platform_device *pdev)
+@@ -1034,12 +1154,24 @@ static void msr_remove(struct platform_device *pdev)
  
  static int __maybe_unused msr_runtime_suspend(struct device *dev)
  {
@@ -336,7 +336,7 @@ index 3021f50..7c6abc3 100644
  }
  
  static const struct dev_pm_ops msr_pm = {
-@@ -1046,9 +1178,9 @@ static const struct dev_pm_ops msr_pm = {
+@@ -1051,9 +1183,9 @@ static const struct dev_pm_ops msr_pm = {
  
  static const struct of_device_id msr_dev_match[] = {
  	// { .compatible = "apple,t8103-msr", },

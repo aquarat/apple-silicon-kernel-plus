@@ -5283,7 +5283,7 @@ index cb8ee19..36cccd7 100644
  			config |= MSR_CMM_PRE;
  		}
 diff --git a/msr.c b/msr.c
-index 7c6abc3..cf99808 100644
+index 8d8138d..3028a3f 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -52,6 +52,12 @@ MODULE_PARM_DESC(dma_tunables, "program DMA cache hints and tunables for every j

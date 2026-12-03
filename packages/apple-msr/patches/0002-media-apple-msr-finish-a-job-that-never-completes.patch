@@ -19,12 +19,12 @@ finishes the job.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- msr.c | 60 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- msr.h | 14 ++++++++++++++
- 2 files changed, 74 insertions(+)
+ msr.c | 67 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-
+ msr.h | 14 +++++++++++++
+ 2 files changed, 80 insertions(+), 1 deletion(-)
 
 diff --git a/msr.c b/msr.c
-index d7d35a5..3021f50 100644
+index d7d35a5..f9ebf76 100644
 --- a/msr.c
 +++ b/msr.c
 @@ -40,12 +40,21 @@ static void device_run(void *prv)
@@ -49,24 +49,32 @@ index d7d35a5..3021f50 100644
  	msr->hw->start(ctx, vb_to_msr(src), vb_to_msr(dst));
  }
  
-@@ -74,6 +83,16 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
- 	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
+@@ -71,8 +80,23 @@ static void end_job(struct msr_ctx *ctx, enum vb2_buffer_state state)
+ static irqreturn_t msr_irq_handler(int irq, void *prv)
+ {
+ 	struct msr_dev *msr = prv;
+-	struct msr_ctx *ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
  	enum vb2_buffer_state state;
- 
++	struct msr_ctx *ctx;
++
 +	/*
 +	 * The line is requested IRQF_SHARED and the block is idle between
 +	 * jobs: with no job running there is nothing to finish (and no
 +	 * context to dereference). job_active also settles a race with the
-+	 * watchdog: whoever clears it finishes the job.
++	 * watchdog: whoever clears it finishes the job. Claim the job first
++	 * and only then look up its context, so the context is that of the
++	 * job claimed, not of one the watchdog finished meanwhile.
 +	 */
-+	if (!ctx || !atomic_xchg(&msr->job_active, 0))
++	if (!atomic_read(&msr->job_active) || !atomic_xchg(&msr->job_active, 0))
 +		return IRQ_NONE;
 +	cancel_delayed_work(&msr->watchdog);
-+
++	ctx = v4l2_m2m_get_curr_priv(msr->m2m_dev);
++	if (WARN_ON_ONCE(!ctx))
++		return IRQ_HANDLED;
+ 
  	if (msr->hw->handle_irq(msr))
  		state = VB2_BUF_STATE_DONE;
- 	else
-@@ -83,6 +102,44 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
+@@ -83,6 +107,44 @@ static irqreturn_t msr_irq_handler(int irq, void *prv)
  	return IRQ_HANDLED;
  }
  
@@ -111,7 +119,7 @@ index d7d35a5..3021f50 100644
  static const struct v4l2_m2m_ops msr_m2m_ops = {
  	.device_run = device_run,
  };
-@@ -868,6 +925,8 @@ static int msr_probe(struct platform_device *pdev)
+@@ -868,6 +930,8 @@ static int msr_probe(struct platform_device *pdev)
  	msr->dev = &pdev->dev;
  	spin_lock_init(&msr->ctrl_lock);
  	mutex_init(&msr->mutex);
@@ -120,7 +128,7 @@ index d7d35a5..3021f50 100644
  
  	pm_runtime_enable(msr->dev);
  
-@@ -960,6 +1019,7 @@ static void msr_remove(struct platform_device *pdev)
+@@ -960,6 +1024,7 @@ static void msr_remove(struct platform_device *pdev)
  
  	v4l2_info(&msr->v4l2_dev, "Removing\n");
  
