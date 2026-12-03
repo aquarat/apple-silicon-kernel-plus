@@ -455,10 +455,9 @@ static int msr_buf_start_streaming(struct vb2_queue *q, unsigned int count)
 	/* a later S_FMT of the source can leave a destination out of range */
 	if (!msr_ratio_ok(ctx->src.pix.width, ctx->dst.pix.width, max) ||
 	    !msr_ratio_ok(ctx->src.pix.height, ctx->dst.pix.height, max)) {
-		v4l2_dbg(debug, 1, &msr->v4l2_dev,
-			 "scaling %ux%u to %ux%u exceeds %u:1\n",
-			 ctx->src.pix.width, ctx->src.pix.height,
-			 ctx->dst.pix.width, ctx->dst.pix.height, max);
+		msr_dbg(1, msr, "scaling %ux%u to %ux%u exceeds %u:1\n",
+			ctx->src.pix.width, ctx->src.pix.height,
+			ctx->dst.pix.width, ctx->dst.pix.height, max);
 		msr_buf_return_buffers(q, VB2_BUF_STATE_QUEUED);
 		return -EINVAL;
 	}
@@ -922,15 +921,14 @@ static int vidioc_s_selection(struct file *file, void *priv,
 	}
 
 	if (s->r.top < 0 || s->r.left < 0) {
-		v4l2_dbg(debug, 1, &msr->v4l2_dev,
-			 "doesn't support negative values for top & left.\n");
+		msr_dbg(1, msr, "doesn't support negative values for top & left.\n");
 		return -EINVAL;
 	}
 
 	if (s->r.left + s->r.width > f->pix.width ||
 	    s->r.top + s->r.height > f->pix.height ||
 	    s->r.width < msr->hw->min_width || s->r.height < msr->hw->min_height) {
-		v4l2_dbg(debug, 1, &msr->v4l2_dev, "unsupported crop value.\n");
+		msr_dbg(1, msr, "unsupported crop value.\n");
 		return -EINVAL;
 	}
 

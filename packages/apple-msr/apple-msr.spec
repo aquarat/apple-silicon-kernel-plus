@@ -5,7 +5,7 @@
 %global base_kernel 7.3.4-900.asahiwip.plus5.fc44
 
 Name:           apple-msr
-Version:        7.3.4.4
+Version:        7.3.4.5
 Release:        1%{?dist}
 Summary:        Apple MSR scaler and colour-space converter driver (DKMS source)
 License:        GPL-2.0-only
@@ -66,8 +66,8 @@ d=%{buildroot}%{_usrsrc}/apple-msr-%{version}
 mkdir -p $d
 cp -a src/. $d/
 rm -f $d/.gitignore
-# the table generator is shipped in patches/ (0004), not built by DKMS
-rm -f $d/gen-msr-filters.py
+# the table generators are shipped in patches/ (0004, 0010), not built by DKMS
+rm -f $d/gen-msr-filters.py $d/gen-msr-gamma.py
 sed 's/@VERSION@/%{version}/' dkms.conf > $d/dkms.conf
 install -D -m 0644 depmod-apple-msr.conf %{buildroot}%{_prefix}/lib/depmod.d/apple-msr.conf
 install -D -m 0755 files/msr-overlay-load %{buildroot}%{_libexecdir}/apple-msr/msr-overlay-load
@@ -99,6 +99,14 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %{_unitdir}/apple-msr-overlay.service
 
 %changelog
+* Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.5-1
+- New 0010: the de-gamma and en-gamma tables are generated from the
+  published curves (gen-msr-gamma.py) in the format the block reads them
+  (de-gamma full scale at entry 1024, en-gamma 32 entries per octave with
+  linear spacing inside). BT.709 NV12 to sRGB RGBA, which 0008 sends
+  through the gamma stages, goes from 17 dB (too dark) to 34-39 dB, the
+  same as without transfer functions. New 0009: debug messages with
+  swapped v4l2_dbg() arguments.
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.4-1
 - Review fixes: 0001's data_offset check is done in 64 bits (a large
   offset wrapped past it); 0002's watchdog numbers the jobs, and the
