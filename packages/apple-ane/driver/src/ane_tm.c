@@ -131,13 +131,23 @@ static void ane_tm_push_tq(struct ane_device *ane, struct ane_request *req)
 	tm_write32(ane, TM_PUSH, TQ_PRTY_TABLE[qid] | (qid & 7) << 8); // magic
 }
 
+/*
+ * Each event line is a notification FIFO that keeps its newest entries; its
+ * count saturates at the line's depth (T6001: 64 on line 0, 2048 on line 1).
+ * A program may request an event for every task, so a poller descheduled
+ * for about a millisecond legitimately finds hundreds queued on line 1, and
+ * line 0 silently loses its oldest entries. The terminal event is a job's
+ * newest and survives either way. Only a count above the depth is invalid.
+ */
+static const u32 ane_tm_line_depth[2] = { 64, 2048 };
+
 static int ane_tm_collect_events(struct ane_device *ane,
 				 struct ane_request *req, u32 *finished)
 {
 	for (unsigned int line = 0; line < 2; line++) {
 		u32 count = tm_read32(ane, TM_IRQ_EVTC(line));
 
-		if (count > 64) {
+		if (count > ane_tm_line_depth[line]) {
 			ane->last_overflow = (line << 31) | (count & 0x7fffffff);
 			return -EIO;
 		}
@@ -160,6 +170,7 @@ static int ane_tm_collect_events(struct ane_device *ane,
 int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
 {
 	u32 finished = 0;
+	const char *why = "timeout";
 	int err, status;
 
 	lockdep_assert_held(&ane->engine_lock);
@@ -167,20 +178,25 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
 	ane->last_info = 0;
 
 	err = ane_tm_collect_events(ane, NULL, &finished);
-	if (err < 0)
+	if (err < 0) {
+		why = "event count before push";
 		goto wedge;
+	}
 	wmb();
 	ane_tm_push_tq(ane, req);
 	err = read_poll_timeout(ane_tm_collect_events, status, status != 0,
 				1, READ_ONCE(tm_timeout_ms) * 1000, false,
 				ane, req, &finished);
-	if (!err && status < 0)
+	if (!err && status < 0) {
 		err = status;
+		why = "event count above line depth";
+	}
 	if (err)
 		goto wedge;
 	status = tq_read32(ane, TQ_NID1(req->qid));
 	if (((status >> 8) & 0xff) != req->nid) {
 		err = -EIO;
+		why = "queue nid mismatch";
 		goto wedge;
 	}
 	tq_write32(ane, TQ_NID1(req->qid), status & ~1U);
@@ -193,6 +209,12 @@ wedge:
 	 * cold boot; never force-cycle genpd suppliers shared with PMP. */
 	if (!atomic_xchg(&ane->wedged, 1))
 		__module_get(THIS_MODULE);
-	dev_err(ane->dev, "ANE completion failed (%d); restart required\n", err);
+	dev_err(ane->dev,
+		"ANE completion failed (%d, %s): finished=%x overflow=%#x last_info=%#x tm_status=%#x err=%#x/%#x/%#x evtc=%u/%u nid1=%#x; restart required\n",
+		err, why, finished, ane->last_overflow, ane->last_info,
+		tm_read32(ane, TM_STATUS), tm_read32(ane, TM_ERROR1),
+		tm_read32(ane, TM_ERROR2), tm_read32(ane, TM_ERROR3),
+		tm_read32(ane, TM_IRQ_EVTC(0)), tm_read32(ane, TM_IRQ_EVTC(1)),
+		tq_read32(ane, TQ_NID1(req->qid)));
 	return err;
 }
