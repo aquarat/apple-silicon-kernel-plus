@@ -59,6 +59,17 @@ The raw command interface requires a trusted
 client, `CAP_SYS_RAWIO` and exclusive open. Do not force removal after a
 timeout: the client pins outstanding mappings when completion is unknown.
 
+**Completion events (2026-12-04).** The task manager has two event lines;
+each is a FIFO that keeps its newest entries, and its count saturates at
+the line's depth: 64 on line 0, 2048 on line 1 (T6001, measured by
+stalling the poller). A program that requests an event per task fills
+them at the task rate, so a poller descheduled for about a millisecond
+finds well over 64 entries on line 1. The client used to treat any count
+above 64 as fatal and wedged with `-EIO` while the job was still running
+correctly. It now accepts counts up to each line's depth. Line 0's oldest
+entries may be lost; the terminal event is a job's newest, so completion
+detection is unaffected.
+
 ## SID 15 and provenance
 
 On the private test kernel, each multiply or add produced one middle-bank
