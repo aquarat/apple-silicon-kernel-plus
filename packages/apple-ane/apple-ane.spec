@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.3
+Version:        0.5.14.4
 Release:        1%{?dist}
 Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
@@ -38,6 +38,10 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_usrsrc}/apple-ane-%{version}
 
 %changelog
+* Fri Dec 04 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.4-1
+- Accept event backlogs up to each event line's FIFO depth instead of
+  failing above 64; report why a completion failed.
+
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.3-1
 - Check DART readiness before restarting the H13 engine after sleep.
 

@@ -2,7 +2,7 @@
 ifneq ($(KERNELRELEASE),)
 obj-m := ane.o
 ane-y := src/ane_drv.o src/ane_tm.o ane_stats_show.o
-ccflags-y += -DANE_MODULE_VERSION='"0.5.14.3"' -I$(src)/include
+ccflags-y += -DANE_MODULE_VERSION='"0.5.14.4"' -I$(src)/include
 else
 KDIR ?= /lib/modules/$(shell uname -r)/build
 all:
