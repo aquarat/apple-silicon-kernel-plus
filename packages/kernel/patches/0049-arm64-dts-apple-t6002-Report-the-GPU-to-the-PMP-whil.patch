@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:57:41 +0000
-Subject: [PATCH 49/49] arm64: dts: apple: t6002: Report the GPU to the PMP
- while its driver is bound
+Subject: [PATCH] arm64: dts: apple: t6002: Report the GPU to the PMP while its
+ driver is bound
 
 The GPU's PMP report entry (report@9, reported while the GPU driver is
 bound) was deleted on t6002 because the right bit for a two-die GPU had
@@ -27,7 +27,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 6 insertions(+), 3 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/apple/t6002.dtsi b/arch/arm64/boot/dts/apple/t6002.dtsi
-index c60c62ab894d..c9d675dbb429 100644
+index c60c62a..c9d675d 100644
 --- a/arch/arm64/boot/dts/apple/t6002.dtsi
 +++ b/arch/arm64/boot/dts/apple/t6002.dtsi
 @@ -319,6 +319,12 @@ &ps_gfx {

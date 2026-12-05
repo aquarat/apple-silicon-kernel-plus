@@ -1,9 +1,9 @@
 # packages/kernel
 
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
-`asahi-wip` branch (Linux 7.3.4, commit 201be96df565), not from a kernel
+`asahi-wip` branch (Linux 7.3.7, commit 5d06d9e81445), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.4-900.asahiwip.plus9 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.7-900.asahiwip.plus1 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -21,8 +21,8 @@ grub entries).
 
 | | what | pinned by |
 |---|---|---|
-| Source0 `linux-7.3.4.tar.xz` | the kernel.org tarball | `LINUX_TARBALL_URL`, `LINUX_TARBALL_SHA256` |
-| `kernel.spec`, scripts, other sources | Fedora's `kernel-7.3.4-200.fc44` SRPM from Koji | `FEDORA_SRPM_URL`, `FEDORA_SRPM_SHA256` |
+| Source0 `linux-7.3.7.tar.xz` | the kernel.org tarball | `LINUX_TARBALL_URL`, `LINUX_TARBALL_SHA256` |
+| `kernel.spec`, scripts, other sources | Fedora's `kernel-7.3.7-200.fc44` SRPM from Koji | `FEDORA_SRPM_URL`, `FEDORA_SRPM_SHA256` |
 | `patch-7.2-redhat.patch` | generated: the [AsahiLinux/linux](https://github.com/AsahiLinux/linux) tree at `ASAHI_COMMIT` plus Fedora's own `patch-7.2-redhat.patch`, as one diff against the tarball | `ASAHI_COMMIT` (a full commit id: the content) |
 | `linux-kernel-test.patch` | `patches/*.patch`, in file name order | this directory |
 | `kernel-*-fedora.config` | Fedora's configs with `configs/asahi-*.config` and `configs/plus-*.config` applied | this directory |
@@ -30,7 +30,7 @@ grub entries).
 This is the layout of `@asahi`'s own SRPMs: their `patch-<major>-redhat.patch`
 is the Asahi tree plus Fedora's patch, and their `kernel.spec` is
 Fedora's with a few settings changed. `make-srpm.sh` makes the same
-changes to Fedora's 7.3.4 spec:
+changes to Fedora's 7.3.7 spec:
 
 - `%define _with_arm64_16k 1`: the 16k variant, which Fedora does not build;
 - `%define pkgrelease`/`specrelease`: this project's release
@@ -326,9 +326,10 @@ M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
   Measured numbers in
   [docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#measured-pmp-behaviour-0058).
 
-### Backports from mainline, patch 0040
+### Backports from mainline, patch 0040 (retired in 7.3.7)
 
-- 0040: btrfs verified a whole folio with fs-verity when only part of it
+- 0040 (7.3.4 `plus7` to `plus9`; dropped in 7.3.7 `plus1`, whose base
+  has the fix through Fedora's `patch-7.3-redhat.patch`): btrfs verified a whole folio with fs-verity when only part of it
   had been read (mainline `254e15591ee4`, since 7.4-rc2; not in 7.3.y up
   to 7.3.7). With 4K blocks in 16K pages, every fs-verity file whose size is
   not a multiple of 16K logged a false `FILE CORRUPTED` error, with the
@@ -419,6 +420,9 @@ own.
   `kernel-7.1.13-200.fc44` configs (`kernel-configs.py diff`), for the
   aarch64 configs, the s390x configs and the others. Not edited by hand.
 - `plus-aarch64.config`: this project's choices.
+- `plus-other.config`: values the other group needs only for Fedora's
+  check (this project builds none of those kernels):
+  `HID_APPLE_ACTUATOR` off.
 
 How new 7.2 symbols get their values, deterministically:
 
@@ -439,7 +443,8 @@ reset driver as modules; `USB4_DEBUGFS_WRITE` and `USB4_DMA_TEST` (on in
 the lab kernel) off. `USB4_CONFIGFS` follows `USB4` (`def_tristate`), so it
 is `y`, as in the lab kernel. Also the options of the patches that need
 them (`PCIE_APPLE_APCIEC`, `INTERCONNECT_APPLE_PMP`, `APPLE_CPU_MEMVOTE`),
-`VIDEO_APPLE_MSR=m`, and for compressed swap
+`VIDEO_APPLE_MSR=m` (new in the 7.3.4 tree), `HID_APPLE_ACTUATOR=m`
+(trackpad haptics of M2 and later MacBooks, new in the 7.3.7 tree), and for compressed swap
 ([docs/zram-zswap-config.md](../../docs/zram-zswap-config.md)):
 
 - `ZRAM_TRACK_ENTRY_ACTIME=y`: zram keeps each page's last access time, so

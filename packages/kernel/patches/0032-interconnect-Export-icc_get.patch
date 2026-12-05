@@ -18,7 +18,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 11 insertions(+)
 
 diff --git a/drivers/interconnect/core.c b/drivers/interconnect/core.c
-index 4aa991a54..211afbb49 100644
+index 4aa991a..211afbb 100644
 --- a/drivers/interconnect/core.c
 +++ b/drivers/interconnect/core.c
 @@ -616,6 +616,9 @@ EXPORT_SYMBOL_GPL(of_icc_get);
@@ -40,7 +40,7 @@ index 4aa991a54..211afbb49 100644
  /**
   * icc_set_tag() - set an optional tag on a path
 diff --git a/include/linux/interconnect.h b/include/linux/interconnect.h
-index 75a32ad04..8d2526967 100644
+index 75a32ad..8d25269 100644
 --- a/include/linux/interconnect.h
 +++ b/include/linux/interconnect.h
 @@ -43,6 +43,7 @@ struct icc_bulk_data {

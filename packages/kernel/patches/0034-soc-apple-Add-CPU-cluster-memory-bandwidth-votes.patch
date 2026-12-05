@@ -43,7 +43,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  create mode 100644 drivers/soc/apple/cpu-memvote.c
 
 diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
-index face9ca93..896ce7ae8 100644
+index face9ca..896ce7a 100644
 --- a/drivers/interconnect/apple/pmp-icc.c
 +++ b/drivers/interconnect/apple/pmp-icc.c
 @@ -223,6 +223,16 @@ static int apple_pmp_icc_probe(struct platform_device *pdev)
@@ -64,7 +64,7 @@ index face9ca93..896ce7ae8 100644
  
  err:
 diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
-index 51b07fe0f..99dfa99bf 100644
+index 51b07fe..99dfa99 100644
 --- a/drivers/soc/apple/Kconfig
 +++ b/drivers/soc/apple/Kconfig
 @@ -124,6 +124,20 @@ config APPLE_PMP
@@ -89,7 +89,7 @@ index 51b07fe0f..99dfa99bf 100644
  
  endif
 diff --git a/drivers/soc/apple/Makefile b/drivers/soc/apple/Makefile
-index 1baa6de94..6d16e2975 100644
+index 1baa6de..6d16e29 100644
 --- a/drivers/soc/apple/Makefile
 +++ b/drivers/soc/apple/Makefile
 @@ -25,3 +25,6 @@ obj-$(CONFIG_APPLE_AOP) += aop.o
@@ -101,7 +101,7 @@ index 1baa6de94..6d16e2975 100644
 +apple-cpu-memvote-y = cpu-memvote.o
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
 new file mode 100644
-index 000000000..b4177d53b
+index 0000000..b4177d5
 --- /dev/null
 +++ b/drivers/soc/apple/cpu-memvote.c
 @@ -0,0 +1,490 @@

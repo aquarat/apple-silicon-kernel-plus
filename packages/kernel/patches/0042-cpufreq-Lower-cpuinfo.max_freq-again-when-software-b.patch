@@ -33,10 +33,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 21 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
-index 54dde84..6f2e6cc 100644
+index 24319b2..6d025cf 100644
 --- a/drivers/cpufreq/cpufreq.c
 +++ b/drivers/cpufreq/cpufreq.c
-@@ -2797,16 +2797,35 @@ EXPORT_SYMBOL_GPL(cpufreq_update_limits);
+@@ -2859,16 +2859,35 @@ EXPORT_SYMBOL_GPL(cpufreq_update_limits);
   *********************************************************************/
  int cpufreq_boost_set_sw(struct cpufreq_policy *policy, int state)
  {

@@ -22,10 +22,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/kernel/events/core.c b/kernel/events/core.c
-index c4217c996..a7a28acc8 100644
+index a62a127..6d6e722 100644
 --- a/kernel/events/core.c
 +++ b/kernel/events/core.c
-@@ -4966,6 +4966,7 @@ int perf_event_read_local(struct perf_event *event, u64 *value,
+@@ -4976,6 +4976,7 @@ int perf_event_read_local(struct perf_event *event, u64 *value,
  
  	return ret;
  }

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 14:33:28 +0000
-Subject: [PATCH 37/37] arm64: dts: apple: t600x: Report the GPU to the PMP
- while its driver is bound
+Subject: [PATCH] arm64: dts: apple: t600x: Report the GPU to the PMP while its
+ driver is bound
 
 Add the GPU's PMP report entry (report bit 9, PMGR device GFX) on t6000
 and t6001, following the GPU driver rather than as its power domain:
@@ -28,7 +28,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 16 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/apple/t6002.dtsi b/arch/arm64/boot/dts/apple/t6002.dtsi
-index 778d180a9..c60c62ab8 100644
+index 778d180..c60c62a 100644
 --- a/arch/arm64/boot/dts/apple/t6002.dtsi
 +++ b/arch/arm64/boot/dts/apple/t6002.dtsi
 @@ -376,6 +376,9 @@ pmp_report_dispext3_die1: report@36 {
@@ -42,7 +42,7 @@ index 778d180a9..c60c62ab8 100644
  	compatible = "apple,agx-t6002", "apple,agx-g13d", "apple,agx-g13s";
  };
 diff --git a/arch/arm64/boot/dts/apple/t600x-die0.dtsi b/arch/arm64/boot/dts/apple/t600x-die0.dtsi
-index 6aea1407f..a2effb385 100644
+index fbaab75..6326e75 100644
 --- a/arch/arm64/boot/dts/apple/t600x-die0.dtsi
 +++ b/arch/arm64/boot/dts/apple/t600x-die0.dtsi
 @@ -48,6 +48,19 @@ pmp_report: pmp_report@28e3c0000 {
@@ -65,6 +65,3 @@ index 6aea1407f..a2effb385 100644
  		pmp_report_ane_sys: report@a {
  			compatible = "apple,t6000-pmp-v2-report-entry";
  			reg = <0xa>;
--- 
-2.56.0
-

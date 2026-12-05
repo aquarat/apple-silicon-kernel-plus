@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:57:26 +0000
-Subject: [PATCH 48/49] interconnect: apple: pmp-icc: Add t6002, and t8112's
- slots
+Subject: [PATCH] interconnect: apple: pmp-icc: Add t6002, and t8112's slots
 
 t6002 (M1 Ultra) is two t6001 dies with one PMP and one dashboard, on
 die 0. Its ADT soc-device table (j375d, macOS 13.5 and 27.2.1 restore
@@ -39,7 +38,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 52 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
-index daeddb301730..471e4f65d3f0 100644
+index daeddb3..471e4f6 100644
 --- a/drivers/interconnect/apple/pmp-icc.c
 +++ b/drivers/interconnect/apple/pmp-icc.c
 @@ -103,6 +103,50 @@ static const struct apple_pmp_icc_soc apple_pmp_icc_t600x = {

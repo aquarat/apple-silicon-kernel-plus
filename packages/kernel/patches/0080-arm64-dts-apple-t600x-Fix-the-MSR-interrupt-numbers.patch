@@ -17,10 +17,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 6 insertions(+), 6 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
-index b03f047..84b1cd5 100644
+index acabc13..6715966 100644
 --- a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
 +++ b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
-@@ -474,8 +474,8 @@
+@@ -474,8 +474,8 @@ msr@40b000000 {
  		      <0x4 0xb204000 0x0 0x4000>;
  		reg-names = "base", "piodma", "dpe";
  		interrupt-parent = <&aic>;
@@ -31,7 +31,7 @@ index b03f047..84b1cd5 100644
  		interrupt-names = "base", "piodma";
  		iommus = <&DIE_NODE(msr_dart0) 0>, <&DIE_NODE(msr_dart0) 1>;
  		#if defined(APPLE_USE_PMP)
-@@ -491,7 +491,7 @@
+@@ -492,7 +492,7 @@ DIE_NODE(msr_dart0): iommu@40b200000 {
  		compatible = "apple,t6000-dart", "apple,t8110-dart";
  		reg = <0x4 0xb200000 0x0 0x4000>;
  		interrupt-parent = <&aic>;
@@ -40,7 +40,7 @@ index b03f047..84b1cd5 100644
  		power-domains = <&DIE_NODE(ps_msr0)>;
  		#iommu-cells = <1>;
  	};
-@@ -503,8 +503,8 @@
+@@ -504,8 +504,8 @@ DIE_NODE(msr1): msr@505000000 {
  		      <0x5 0x5204000 0x0 0x4000>;
  		reg-names = "base", "piodma", "dpe";
  		interrupt-parent = <&aic>;
@@ -51,7 +51,7 @@ index b03f047..84b1cd5 100644
  		interrupt-names = "base", "piodma";
  		iommus = <&DIE_NODE(msr_dart1) 0>, <&DIE_NODE(msr_dart1) 1>;
  		#if defined(APPLE_USE_PMP)
-@@ -520,7 +520,7 @@
+@@ -522,7 +522,7 @@ DIE_NODE(msr_dart1): iommu@505200000 {
  		compatible = "apple,t6000-dart", "apple,t8110-dart";
  		reg = <0x5 0x5200000 0x0 0x4000>;
  		interrupt-parent = <&aic>;

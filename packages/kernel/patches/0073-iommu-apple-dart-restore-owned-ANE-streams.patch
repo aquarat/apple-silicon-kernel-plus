@@ -1,4 +1,4 @@
-From e493e1986865be407bbcf4da9f6ff4836b59d907 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 09:22:10 +0000
 Subject: [PATCH] iommu/apple-dart: save and restore only the claimed ANE
@@ -196,6 +196,3 @@ index 0000000..cf1cfe6
 +bool apple_ane_dart_ready(struct device *consumer);
 +
 +#endif
--- 
-2.56.0
-

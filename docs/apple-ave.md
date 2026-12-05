@@ -91,6 +91,8 @@ PMP vote, 1080p H.264 runs at about 194 fps on one encoder.
 - 7.3.4 (#21): the driver and overlays compile cleanly against a 7.3.4
   build tree; on an M1 Max, 120 frames 1080p H.264 take 2.51 s with the
   vote through the provider and 3.91 s without, identical output.
+- 7.3.7 (`plus1`): the driver and overlay build without warnings against
+  a full 7.3.7 build; not run on hardware yet.
 - Per-SoC evidence (compliance, soak, reloads, hang recovery, PSNR) is in
   the package README's [Status](../packages/apple-ave/README.md#status)
   and the upstream docs it cites (53, 84, 87-98).

@@ -50,7 +50,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 49 insertions(+), 14 deletions(-)
 
 diff --git a/drivers/net/thunderbolt/Kconfig b/drivers/net/thunderbolt/Kconfig
-index e127848c8..a2e574bec 100644
+index e127848..a2e574b 100644
 --- a/drivers/net/thunderbolt/Kconfig
 +++ b/drivers/net/thunderbolt/Kconfig
 @@ -2,6 +2,7 @@
@@ -62,7 +62,7 @@ index e127848c8..a2e574bec 100644
  	  Select this if you want to create network between two computers
  	  over a USB4 and Thunderbolt cables. The driver supports Apple
 diff --git a/drivers/net/thunderbolt/main.c b/drivers/net/thunderbolt/main.c
-index dd0290048..210a0cbd6 100644
+index dd02900..210a0cb 100644
 --- a/drivers/net/thunderbolt/main.c
 +++ b/drivers/net/thunderbolt/main.c
 @@ -23,6 +23,7 @@

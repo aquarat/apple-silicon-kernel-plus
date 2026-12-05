@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 14:33:27 +0000
-Subject: [PATCH 35/37] dt-bindings: power: apple: Add the PMP power state
- report
+Subject: [PATCH] dt-bindings: power: apple: Add the PMP power state report
 
 Document the PMP power state report node and its entries, as Asahi's
 device trees already use them (apple,t6000-pmp-v2-report and friends),
@@ -19,7 +18,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 
 diff --git a/Documentation/devicetree/bindings/power/apple,pmp-report.yaml b/Documentation/devicetree/bindings/power/apple,pmp-report.yaml
 new file mode 100644
-index 000000000..c93a0b30c
+index 0000000..c93a0b3
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/power/apple,pmp-report.yaml
 @@ -0,0 +1,149 @@
@@ -172,6 +171,3 @@ index 000000000..c93a0b30c
 +            };
 +        };
 +    };
--- 
-2.56.0
-

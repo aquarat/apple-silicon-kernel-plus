@@ -18,7 +18,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 
 diff --git a/arch/arm64/boot/dts/apple/t8103-j274-apciec.dtsi b/arch/arm64/boot/dts/apple/t8103-j274-apciec.dtsi
 new file mode 100644
-index 000000000..7883656e6
+index 0000000..7883656
 --- /dev/null
 +++ b/arch/arm64/boot/dts/apple/t8103-j274-apciec.dtsi
 @@ -0,0 +1,30 @@
@@ -53,7 +53,7 @@ index 000000000..7883656e6
 +	status = "okay";
 +};
 diff --git a/arch/arm64/boot/dts/apple/t8103-j274.dts b/arch/arm64/boot/dts/apple/t8103-j274.dts
-index 2d491408f..dfc28a75c 100644
+index 2d49140..dfc28a7 100644
 --- a/arch/arm64/boot/dts/apple/t8103-j274.dts
 +++ b/arch/arm64/boot/dts/apple/t8103-j274.dts
 @@ -147,3 +147,5 @@ &gpu {

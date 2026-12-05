@@ -269,6 +269,17 @@ register with this driver.
 The driver is in the Asahi tree (not mainline). The fixes are this
 project's and have not been submitted.
 
+The package's source is still the 201be96df565 (7.3.4) driver. The 7.3.7
+tree (5d06d9e81445) has nine further Asahi commits to it: interchange
+formats, DMA-SG buffers, crop, chroma siting, background fill, the PIO DMA
+block, fewer logged registers, multicore left enabled; its device trees
+also name the two power domains (`power-domain-names = "core",
+"ase-core"`). None of them changes what patches 0001-0010 fix. The
+package builds without warnings against a full 7.3.7 build and
+`BUILD_EXCLUSIVE_KERNEL` covers it, so it keeps replacing the in-tree
+module there; rebasing it onto the newer driver is open
+([kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md)).
+
 ## Interface facts
 
 Provenance: **[KC]** = obtained by reading the macOS 13.5 scaler driver

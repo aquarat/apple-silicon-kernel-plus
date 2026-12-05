@@ -5,7 +5,7 @@ hosted in the COPR
 [`aquarat/apple-silicon-kernel-plus`](https://copr.fedorainfracloud.org/coprs/aquarat/apple-silicon-kernel-plus/)
 (Fedora 44, aarch64):
 
-- **a kernel** from the Asahi Linux tree (Linux 7.3.4), packaged like
+- **a kernel** from the Asahi Linux tree (Linux 7.3.7), packaged like
   Fedora's `kernel-16k`, with Thunderbolt/USB4 host support, NVMe in
   Thunderbolt enclosures, fast Thunderbolt networking between Macs, KVM
   support for macOS guests, and power-management (PMP) patches that give
@@ -23,7 +23,7 @@ Linux or Fedora; report them here.
 
 | package | what | status | in COPR |
 |---|---|---|---|
-| `kernel` (`kernel-16k-*`) | Linux 7.3.4 from the Asahi tree with this project's patches ([below](#the-kernel)). [packages/kernel](packages/kernel) | **experimental** ([why](packages/kernel/README.md)) | yes, `7.3.4-900.asahiwip.plus5` |
+| `kernel` (`kernel-16k-*`) | Linux 7.3.7 from the Asahi tree with this project's patches ([below](#the-kernel)). [packages/kernel](packages/kernel) | **experimental** ([why](packages/kernel/README.md)) | yes, `7.3.4-900.asahiwip.plus5` |
 | `apple-silicon-thunderbolt` | udev rules: NVMe power-state transitions (APST) off for drives in Thunderbolt enclosures (they drop the USB4 link otherwise), threaded NAPI with GRO off for Thunderbolt networking. [packages/apple-silicon-thunderbolt](packages/apple-silicon-thunderbolt) | experimental | yes, `1.1-1` |
 | `dkms-apple-avd` | The Asahi AVD video decoder driver with fixes for long-running streams, built by DKMS. [packages/apple-avd](packages/apple-avd) | stable | yes, `7.3.1.2-1` |
 | `apple-ave`, `dkms-apple-ave` | A V4L2 H.264/HEVC encoder driver for the AVE block, reverse engineered, and `apple-ave-fetch-firmware`, which makes its firmware files on your Mac from Apple's own image. No Apple firmware or Apple data included. [packages/apple-ave](packages/apple-ave) | **experimental** ([why](packages/apple-ave/README.md#status)) | yes, `0.99.6-3` |
@@ -62,10 +62,10 @@ step.
 
 ## The kernel
 
-`7.3.4-900.asahiwip.plus9`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.7-900.asahiwip.plus1`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
-built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
-(Linux 7.3.4), plus:
+built from the Asahi Linux tree's `asahi-wip` branch at `5d06d9e81445`
+(Linux 7.3.7), plus:
 
 | area | patches | what | document |
 |---|---|---|---|
@@ -74,15 +74,17 @@ built from the Asahi Linux tree's `asahi-wip` branch at `201be96df565`
 | Thunderbolt networking | 0020-0027 | flow control, coherent DMA, a lost wakeup, an Rx page pool, per-machine UIDs, forwarding TSO packets across a bridge, TSO with a lowered MSS: about 3 to 21 Gb/s | [thunderbolt-net.md](docs/thunderbolt-net.md), [thunderbolt-net-tso-forwarding.md](docs/thunderbolt-net-tso-forwarding.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
 | power management (PMP) | 0030-0037, 0045-0058 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); more request policies (tested on M1 Max; task experimental) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md) |
-| btrfs fs-verity | 0040 | backport of mainline `254e15591ee4`: btrfs verified a whole folio when only part of it had been read, so with 4K blocks in 16K pages every fs-verity file (containerd's image blobs, for one) logged false `FILE CORRUPTED` errors; reads were not affected | [btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
-| config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
+| config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), `CONFIG_HID_APPLE_ACTUATOR=m` (trackpad haptics, new in the 7.3.7 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
 | compressed swap (config) | | zram page access times (`idle <seconds>`) and `block_state`; zswap defaults to zstd (1.36-1.6x denser than lzo on 16K heap pages) | [zram-zswap-config.md](docs/zram-zswap-config.md) |
 
 The AQC113 10GbE fix of earlier releases (0003) is no longer carried: the
-7.3.4 tree fixes it itself. Every patch has a document in
-[docs/](docs/README.md); the 7.3.1 to 7.3.4 move is in
-[kernel-7.3.4-rebase.md](docs/kernel-7.3.4-rebase.md).
+7.3.4 tree fixes it itself. Nor is the btrfs fs-verity backport of 7.3.4
+`plus7` to `plus9` (0040, mainline `254e15591ee4`): Fedora's 7.3.7 patch
+has it ([btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md)).
+Every patch has a document in [docs/](docs/README.md); the 7.3.1 to 7.3.4
+move is in [kernel-7.3.4-rebase.md](docs/kernel-7.3.4-rebase.md), the
+7.3.4 to 7.3.7 move in [kernel-7.3.7-rebase.md](docs/kernel-7.3.7-rebase.md).
 
 ## Power management (PMP)
 
@@ -208,8 +210,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.4-900.asahiwip.plus9.fc44` (`uname -r`:
-`7.3.4-900.asahiwip.plus9.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.7-900.asahiwip.plus1.fc44` (`uname -r`:
+`7.3.7-900.asahiwip.plus1.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history

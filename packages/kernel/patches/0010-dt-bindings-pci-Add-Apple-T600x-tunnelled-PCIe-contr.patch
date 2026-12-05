@@ -25,7 +25,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 
 diff --git a/Documentation/devicetree/bindings/pci/apple,t6000-apciec.yaml b/Documentation/devicetree/bindings/pci/apple,t6000-apciec.yaml
 new file mode 100644
-index 000000000..ccad3e2ba
+index 0000000..ccad3e2
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/pci/apple,t6000-apciec.yaml
 @@ -0,0 +1,214 @@
@@ -244,10 +244,10 @@ index 000000000..ccad3e2ba
 +      };
 +    };
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 7377867f5..d2db0b76a 100644
+index 9d343ed..f493d50 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -2658,6 +2658,7 @@ F:	Documentation/devicetree/bindings/nvme/apple,nvme-ans.yaml
+@@ -2659,6 +2659,7 @@ F:	Documentation/devicetree/bindings/nvme/apple,nvme-ans.yaml
  F:	Documentation/devicetree/bindings/nvmem/apple,efuses.yaml
  F:	Documentation/devicetree/bindings/nvmem/apple,spmi-nvmem.yaml
  F:	Documentation/devicetree/bindings/pci/apple,pcie.yaml

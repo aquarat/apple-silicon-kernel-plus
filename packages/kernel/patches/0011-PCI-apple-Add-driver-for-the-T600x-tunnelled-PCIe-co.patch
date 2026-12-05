@@ -43,10 +43,10 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  create mode 100644 drivers/pci/controller/pcie-apple-apciec.c
 
 diff --git a/MAINTAINERS b/MAINTAINERS
-index d2db0b76a..c0c6918ca 100644
+index f493d50..4fe83ea 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -2692,6 +2692,7 @@ F:	drivers/mfd/macsmc.c
+@@ -2693,6 +2693,7 @@ F:	drivers/mfd/macsmc.c
  F:	drivers/nvme/host/apple.c
  F:	drivers/nvmem/apple-efuses.c
  F:	drivers/nvmem/apple-spmi-nvmem.c
@@ -55,7 +55,7 @@ index d2db0b76a..c0c6918ca 100644
  F:	drivers/pinctrl/pinctrl-apple-gpio.c
  F:	drivers/power/reset/macsmc-reboot.c
 diff --git a/drivers/pci/controller/Kconfig b/drivers/pci/controller/Kconfig
-index d05052984..ab29f358f 100644
+index d050529..ab29f35 100644
 --- a/drivers/pci/controller/Kconfig
 +++ b/drivers/pci/controller/Kconfig
 @@ -55,6 +55,22 @@ config PCIE_APPLE
@@ -82,7 +82,7 @@ index d05052984..ab29f358f 100644
  	bool "ARM Versatile PB PCI controller"
  	depends on ARCH_VERSATILE || COMPILE_TEST
 diff --git a/drivers/pci/controller/Makefile b/drivers/pci/controller/Makefile
-index d478743b5..52d4c5ac8 100644
+index d478743..52d4c5a 100644
 --- a/drivers/pci/controller/Makefile
 +++ b/drivers/pci/controller/Makefile
 @@ -40,6 +40,7 @@ obj-$(CONFIG_PCIE_BRCMSTB) += pcie-brcmstb.o
@@ -95,7 +95,7 @@ index d478743b5..52d4c5ac8 100644
  
 diff --git a/drivers/pci/controller/pcie-apple-apciec.c b/drivers/pci/controller/pcie-apple-apciec.c
 new file mode 100644
-index 000000000..99601c982
+index 0000000..99601c9
 --- /dev/null
 +++ b/drivers/pci/controller/pcie-apple-apciec.c
 @@ -0,0 +1,1177 @@

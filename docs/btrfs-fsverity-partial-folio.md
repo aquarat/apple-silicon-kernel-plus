@@ -4,7 +4,7 @@
 |---|---|
 | patch | `packages/kernel/patches/0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` |
 | subject | btrfs: fix the fsverity callback where unexpected range is verified |
-| package | `kernel`, 7.3.4 `plus7` |
+| package | `kernel`, 7.3.4 `plus7` to `plus9`; **retired** in 7.3.7 `plus1` (Fedora's `patch-7.3-redhat.patch` has the fix) |
 | upstream | mainline `254e15591ee4` (Qu Wenruo, reviewed by Eric Biggers), first in v7.4-rc2; not in 7.3.y up to 7.3.7 |
 | pull requests | #35 |
 
@@ -115,3 +115,8 @@ Upstream (`254e15591ee4`, Qu Wenruo; reported by Roger Alasà,
 The patch file is that commit with a note of its upstream id; drop it when
 the pinned tree has it (Linux 7.4, or a 7.3.y stable release that picks it
 up).
+
+Dropped in 7.3.7 `plus1` ([kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md)):
+kernel.org's 7.3.7 still lacks it, but Fedora backported the same change
+into its own `patch-7.3-redhat.patch` from `kernel-7.3.6-0` on, which this
+project's SRPM applies before its own patches, so 0040 no longer applied.

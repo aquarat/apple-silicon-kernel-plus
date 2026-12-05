@@ -32,7 +32,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  3 files changed, 103 insertions(+)
 
 diff --git a/arch/arm64/include/asm/kvm_host.h b/arch/arm64/include/asm/kvm_host.h
-index 89e1d0cdb..af0eaf940 100644
+index 89e1d0c..af0eaf9 100644
 --- a/arch/arm64/include/asm/kvm_host.h
 +++ b/arch/arm64/include/asm/kvm_host.h
 @@ -440,6 +440,7 @@ struct kvm_vcpu_fault_info {
@@ -44,7 +44,7 @@ index 89e1d0cdb..af0eaf940 100644
  
  /*
 diff --git a/arch/arm64/kvm/hyp/include/hyp/fault.h b/arch/arm64/kvm/hyp/include/hyp/fault.h
-index fc573fc76..260de486e 100644
+index fc573fc..260de48 100644
 --- a/arch/arm64/kvm/hyp/include/hyp/fault.h
 +++ b/arch/arm64/kvm/hyp/include/hyp/fault.h
 @@ -79,12 +79,36 @@ static inline bool __hpfar_valid(u64 esr)
@@ -85,7 +85,7 @@ index fc573fc76..260de486e 100644
  	if (__hpfar_valid(esr))
  		hpfar = read_sysreg(hpfar_el2);
 diff --git a/arch/arm64/kvm/mmio.c b/arch/arm64/kvm/mmio.c
-index d1c3a352d..d669f1cc7 100644
+index d1c3a35..d669f1c 100644
 --- a/arch/arm64/kvm/mmio.c
 +++ b/arch/arm64/kvm/mmio.c
 @@ -151,6 +151,81 @@ int kvm_handle_mmio_return(struct kvm_vcpu *vcpu)

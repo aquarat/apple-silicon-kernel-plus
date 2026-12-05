@@ -74,6 +74,10 @@
   patches and gives a result identical to `packages/apple-avd/src`, so the
   package is unchanged; `BUILD_EXCLUSIVE_KERNEL` covers 7.3.4, and the
   module compiles cleanly against a 7.3.4 build tree.
+- 7.3.7 (`plus1`): the same with the 7.3.7 SRPM: all patches apply, the
+  result is identical to `packages/apple-avd/src`, and the module builds
+  without warnings against a full 7.3.7 build (its `Module.symvers`).
+  Not run on hardware yet.
 
 ## Limitations and open items
 

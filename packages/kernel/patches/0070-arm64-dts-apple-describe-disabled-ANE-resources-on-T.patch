@@ -32,10 +32,10 @@ index 7039b9c..2aef9b8 100644
  #include "t6001.dtsi"
  
 diff --git a/arch/arm64/boot/dts/apple/t6001.dtsi b/arch/arm64/boot/dts/apple/t6001.dtsi
-index 46ce496..033bafc 100644
+index 9fd6c5b..524459a 100644
 --- a/arch/arm64/boot/dts/apple/t6001.dtsi
 +++ b/arch/arm64/boot/dts/apple/t6001.dtsi
-@@ -48,6 +48,11 @@
+@@ -49,6 +49,11 @@ soc {
  #include "t600x-nvme.dtsi"
  #include "t600x-gpio-pins.dtsi"
  #include "t600x-pmgr.dtsi"
@@ -48,10 +48,10 @@ index 46ce496..033bafc 100644
  #undef DIE
  #undef DIE_NO
 diff --git a/arch/arm64/boot/dts/apple/t6002.dtsi b/arch/arm64/boot/dts/apple/t6002.dtsi
-index d34a03b..3857853 100644
+index c9d675d..e4f0cec 100644
 --- a/arch/arm64/boot/dts/apple/t6002.dtsi
 +++ b/arch/arm64/boot/dts/apple/t6002.dtsi
-@@ -269,6 +269,9 @@
+@@ -270,6 +270,9 @@ die1: soc@2200000000 {
  #include "t600x-pmgr.dtsi"
  #include "t600x-gpio-pins.dtsi"
  
@@ -61,7 +61,7 @@ index d34a03b..3857853 100644
  #undef DIE
  #undef DIE_NO
  #undef SOC_NODE
-@@ -280,6 +283,8 @@
+@@ -281,6 +284,8 @@ die1: soc@2200000000 {
  #include "t600x-dieX.dtsi"
  #include "t600x-nvme.dtsi"
  #include "t600x-pmgr.dtsi"
@@ -191,10 +191,10 @@ index 0000000..611ec01
 +	};
 +};
 diff --git a/arch/arm64/boot/dts/apple/t8112.dtsi b/arch/arm64/boot/dts/apple/t8112.dtsi
-index 713413d..a23f633 100644
+index debe992..43d371c 100644
 --- a/arch/arm64/boot/dts/apple/t8112.dtsi
 +++ b/arch/arm64/boot/dts/apple/t8112.dtsi
-@@ -1736,6 +1736,36 @@
+@@ -1737,6 +1737,36 @@ video-codec@269070000 {
  			resets = <&ps_avd_sys>;
  		};
  

@@ -62,7 +62,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  4 files changed, 101 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/soc/apple/cpu-memvote-em.c b/drivers/soc/apple/cpu-memvote-em.c
-index 38429fe0b..ca2b560fb 100644
+index 38429fe..ca2b560 100644
 --- a/drivers/soc/apple/cpu-memvote-em.c
 +++ b/drivers/soc/apple/cpu-memvote-em.c
 @@ -3,8 +3,8 @@
@@ -127,7 +127,7 @@ index 38429fe0b..ca2b560fb 100644
  bool mvx_em_enabled(void)
  {
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index 7e2b88d6c..bd1f5a5b0 100644
+index 7e2b88d..bd1f5a5 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -36,7 +36,11 @@
@@ -291,7 +291,7 @@ index 7e2b88d6c..bd1f5a5b0 100644
  	if (IS_ERR(x->kw)) {
  		ret = PTR_ERR(x->kw);
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
-index 7baf2cb3d..8702416e9 100644
+index 7baf2cb..8702416 100644
 --- a/drivers/soc/apple/cpu-memvote.c
 +++ b/drivers/soc/apple/cpu-memvote.c
 @@ -113,10 +113,29 @@ MODULE_PARM_DESC(min_cpus, "memory-bound CPUs a cluster needs to request bandwid
@@ -363,7 +363,7 @@ index 7baf2cb3d..8702416e9 100644
  	for (i = 0; i < mv->n_cl; i++) {
  		mv->cl[i].path = icc_get(dev, memvote_nodes[i], APPLE_PMP_ICC_DRAM);
 diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
-index 5964be8ae..783f2f038 100644
+index 5964be8..783f2f0 100644
 --- a/drivers/soc/apple/cpu-memvote.h
 +++ b/drivers/soc/apple/cpu-memvote.h
 @@ -25,6 +25,7 @@ enum memvote_mode {

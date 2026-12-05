@@ -100,7 +100,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  7 files changed, 171 insertions(+)
 
 diff --git a/arch/arm64/include/asm/apple_cpufeature.h b/arch/arm64/include/asm/apple_cpufeature.h
-index 4370d91ff..f24907db7 100644
+index 4370d91..f24907d 100644
 --- a/arch/arm64/include/asm/apple_cpufeature.h
 +++ b/arch/arm64/include/asm/apple_cpufeature.h
 @@ -12,4 +12,23 @@
@@ -128,7 +128,7 @@ index 4370d91ff..f24907db7 100644
 +
  #endif
 diff --git a/arch/arm64/include/asm/kvm_host.h b/arch/arm64/include/asm/kvm_host.h
-index d7caf8c4a..89e1d0cdb 100644
+index d7caf8c..89e1d0c 100644
 --- a/arch/arm64/include/asm/kvm_host.h
 +++ b/arch/arm64/include/asm/kvm_host.h
 @@ -414,6 +414,12 @@ struct kvm_arch {
@@ -176,7 +176,7 @@ index d7caf8c4a..89e1d0cdb 100644
  void kvm_debug_init_vhe(void);
  void kvm_vcpu_load_debug(struct kvm_vcpu *vcpu);
 diff --git a/arch/arm64/kernel/cpufeature_impdef.c b/arch/arm64/kernel/cpufeature_impdef.c
-index aee7571fb..5f9cf8f0a 100644
+index aee7571..5f9cf8f 100644
 --- a/arch/arm64/kernel/cpufeature_impdef.c
 +++ b/arch/arm64/kernel/cpufeature_impdef.c
 @@ -7,6 +7,7 @@
@@ -237,7 +237,7 @@ index aee7571fb..5f9cf8f0a 100644
  };
  
 diff --git a/arch/arm64/kvm/arm.c b/arch/arm64/kvm/arm.c
-index 9b773ab0b..b0831d470 100644
+index 9b773ab..b0831d4 100644
 --- a/arch/arm64/kvm/arm.c
 +++ b/arch/arm64/kvm/arm.c
 @@ -21,6 +21,8 @@
@@ -304,7 +304,7 @@ index 9b773ab0b..b0831d470 100644
  		 in_hyp_mode ? "" : (is_protected_kvm_enabled() ?
  				     "Protected " : "Hyp "),
 diff --git a/arch/arm64/kvm/hyp/vhe/sysreg-sr.c b/arch/arm64/kvm/hyp/vhe/sysreg-sr.c
-index 0c4ef1ce3..93e67e954 100644
+index 0c4ef1c..93e67e9 100644
 --- a/arch/arm64/kvm/hyp/vhe/sysreg-sr.c
 +++ b/arch/arm64/kvm/hyp/vhe/sysreg-sr.c
 @@ -9,6 +9,7 @@
@@ -379,7 +379,7 @@ index 0c4ef1ce3..93e67e954 100644
  	__sysreg32_save_state(vcpu);
  
 diff --git a/arch/arm64/kvm/sys_regs.c b/arch/arm64/kvm/sys_regs.c
-index cac62ed43..669e62997 100644
+index cac62ed..669e629 100644
 --- a/arch/arm64/kvm/sys_regs.c
 +++ b/arch/arm64/kvm/sys_regs.c
 @@ -19,6 +19,7 @@
@@ -425,7 +425,7 @@ index cac62ed43..669e62997 100644
  
  static bool handle_at_s1e01(struct kvm_vcpu *vcpu, struct sys_reg_params *p,
 diff --git a/arch/arm64/tools/cpucaps b/arch/arm64/tools/cpucaps
-index ed7f6492a..7c566d45e 100644
+index 28321ac..f7d17d6 100644
 --- a/arch/arm64/tools/cpucaps
 +++ b/arch/arm64/tools/cpucaps
 @@ -57,6 +57,7 @@ HAS_NESTED_VIRT
