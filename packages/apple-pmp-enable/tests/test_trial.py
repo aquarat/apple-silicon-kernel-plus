@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 TOOL = os.path.join(PKG, "apple-pmp-enable")
 KREL = "7.3.4-900.asahiwip.plus5.fc44.aarch64+16k"
+KREL737 = "7.3.7-900.asahiwip.plus1.fc44.aarch64+16k"
 OLD = "7.3.1-900.asahiwip.plus3.fc44.aarch64+16k"
 MID = "0123456789abcdef0123456789abcdef"
 TRIAL_ARGS = "apple_pmp_enable.trial=1 panic=10 watchdog.open_timeout=90 softlockup_panic=1 rd.emergency=reboot"
@@ -86,24 +87,26 @@ def xz_copy(src, dst):
 
 
 class Machine:
-    """A fake t6001-j314c (M1 Max MacBook Pro) on the 7.3.4 plus5 kernel."""
+    """A fake t6001-j314c (M1 Max MacBook Pro) on the 7.3.4 plus5 kernel, or
+    another board, or the 7.3.7 kernel with its trees (dtbdir)."""
 
-    def __init__(self, board="t6001-j314c"):
+    def __init__(self, board="t6001-j314c", krel=KREL, dtbdir="dtb"):
         self.root = tempfile.mkdtemp(prefix="apple-pmp-enable-test.")
+        self.krel = krel
         r = self.root
         soc, brd = board.split("-")
         for d in ("esp/m1n1", "state", "dt/chosen", "sys/bus/platform/devices/apple-cpu-memvote.1.auto",
-                  "entries", "etc/systemd", f"modules/{KREL}/kernel/drivers/soc/apple", "dtb/apple",
+                  "entries", "etc/systemd", f"modules/{krel}/kernel/drivers/soc/apple", "dtb/apple",
                   "boot", "bin", "share/boot-safety", "libexec"):
             os.makedirs(os.path.join(r, d), exist_ok=True)
         self.write("dt/compatible", f"apple,{brd}\0apple,{soc}\0apple,arm-platform\0".encode())
-        self.write(f"modules/{KREL}/kernel/drivers/soc/apple/pmp.ko.xz", b"")
+        self.write(f"modules/{krel}/kernel/drivers/soc/apple/pmp.ko.xz", b"")
         self.memvote(0)
         self.write("machine-id", MID + "\n")
         self.write("boot_id", "boot-1\n")
         self.write("cmdline", "root=UUID=x ro rhgb quiet\n")
         self.write("journal", "")
-        for k in (KREL, OLD):
+        for k in (krel, OLD):
             self.write(f"entries/{MID}-{k}.conf", textwrap.dedent(f"""\
                 title Fedora Linux ({k}) 44
                 version {k}
@@ -115,9 +118,9 @@ class Machine:
         # update-m1n1's inputs and the ESP boot.bin it wrote from them
         self.write("boot/m1n1.bin", os.urandom(8192) + b"\xd0\x0d\xfe\xed\0\0\0\0" + os.urandom(512))
         self.write("boot/u-boot-nodtb.bin", os.urandom(4096))
-        for f in os.listdir(os.path.join(HERE, "dtb")):
+        for f in os.listdir(os.path.join(HERE, dtbdir)):
             if ".flag." not in f:
-                xz_copy(os.path.join(HERE, "dtb", f), os.path.join(r, "dtb/apple", f[:-3]))
+                xz_copy(os.path.join(HERE, dtbdir, f), os.path.join(r, "dtb/apple", f[:-3]))
         self.write("sysconfig", textwrap.dedent(f"""\
             M1N1="{r}/boot/m1n1.bin"
             U_BOOT="{r}/boot/u-boot-nodtb.bin"
@@ -132,6 +135,7 @@ class Machine:
         # the package's files
         shutil.copy(os.path.join(PKG, "pmp-dtb"), os.path.join(r, "libexec/pmp-dtb"))
         shutil.copy(os.path.join(PKG, "validated.txt"), os.path.join(r, "share/validated.txt"))
+        shutil.copy(os.path.join(PKG, "candidates.txt"), os.path.join(r, "share/candidates.txt"))
         for f in os.listdir(os.path.join(PKG, "boot-safety")):
             shutil.copy(os.path.join(PKG, "boot-safety", f), os.path.join(r, "share/boot-safety", f))
         for name, body in STUBS.items():
@@ -141,14 +145,14 @@ class Machine:
         self.env = dict(os.environ)
         self.env.update({
             "PATH": os.path.join(r, "bin") + ":" + os.environ["PATH"],
-            "FAKE": r, "FAKE_DEFAULT": KREL, "APPLE_PMP_TEST": "1", "APPLE_PMP_GRACE": "0",
+            "FAKE": r, "FAKE_DEFAULT": krel, "APPLE_PMP_TEST": "1", "APPLE_PMP_GRACE": "0",
             "APPLE_PMP_SHARE": f"{r}/share", "APPLE_PMP_LIBEXEC": f"{r}/libexec",
             "APPLE_PMP_STATE_DIR": f"{r}/state", "APPLE_PMP_DT": f"{r}/dt",
             "APPLE_PMP_SYSFS": f"{r}/sys", "APPLE_PMP_CMDLINE": f"{r}/cmdline",
             "APPLE_PMP_BOOT_ID": f"{r}/boot_id", "APPLE_PMP_SYSCONFIG": f"{r}/sysconfig",
             "APPLE_PMP_ENTRIES": f"{r}/entries", "APPLE_PMP_MACHINE_ID": f"{r}/machine-id",
             "APPLE_PMP_ETC_SYSTEMD": f"{r}/etc/systemd", "APPLE_PMP_MODULES": f"{r}/modules",
-            "APPLE_PMP_ESP": f"{r}/esp", "APPLE_PMP_KREL": KREL,
+            "APPLE_PMP_ESP": f"{r}/esp", "APPLE_PMP_KREL": krel,
         })
 
     def path(self, p):
@@ -178,7 +182,7 @@ class Machine:
         self.write("boot_id", f"boot-{n}\n")
         cmd = "root=UUID=x ro rhgb quiet"
         if trial:
-            assert env.get("next_entry") == f"{MID}-{KREL}-pmptrial", env
+            assert env.get("next_entry") == f"{MID}-{self.krel}-pmptrial", env
             cmd += " " + TRIAL_ARGS
         self.write("cmdline", cmd + "\n")
         # GRUB clears next_entry when it uses it
@@ -202,8 +206,8 @@ class Machine:
             return {}
         return dict(l.split("=", 1) for l in self.read("state/state", True).splitlines())
 
-    def options(self, k=KREL):
-        for line in self.read(f"entries/{MID}-{k}.conf", True).splitlines():
+    def options(self, k=None):
+        for line in self.read(f"entries/{MID}-{k or self.krel}.conf", True).splitlines():
             if line.startswith("options "):
                 return line
 
@@ -695,6 +699,86 @@ class UnvalidatedBoardTest(unittest.TestCase):
                     self.assertEqual(m.state(), {})
                 finally:
                     m.cleanup()
+
+
+class CandidateTest(unittest.TestCase):
+    """The 7.3.7 trees are candidates (candidates.txt): accepted only with
+    --candidate, for the boot that validates them."""
+
+    def setUp(self):
+        self.m = Machine("t6001-j314c", KREL737, "dtb-7.3.7")
+
+    def tearDown(self):
+        self.m.cleanup()
+
+    def ok(self, r):
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def test_refused_without_the_option(self):
+        m = self.m
+        for cmd in (["check"], ["enable"], ["enable", "--dry-run"]):
+            with self.subTest(cmd):
+                r = m.run(*cmd)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("is a candidate tree", r.stderr)
+                self.assertIn("--candidate", r.stderr)
+                self.assertEqual(m.read("esp/m1n1/boot.bin"), m.before)
+                self.assertEqual(m.state(), {})
+
+    def test_check_and_dry_run(self):
+        m = self.m
+        r = self.ok(m.run("check", "--candidate"))
+        self.assertIn("CANDIDATE, never booted with the PMP", r.stdout)
+        self.assertIn("only t6001-j314c.dtb differs", r.stdout)
+        r = self.ok(m.run("enable", "--dry-run", "--candidate"))
+        self.assertIn("dry run: nothing was changed", r.stdout)
+        self.assertIn("have macOS recovery at hand", r.stdout)
+        self.assertEqual(m.read("esp/m1n1/boot.bin"), m.before)
+        self.assertEqual(m.state(), {})
+
+    def test_unknown_option(self):
+        r = self.m.run("check", "--candidates")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unknown option --candidates", r.stderr)
+
+    def test_trial_boot_and_commit(self):
+        m = self.m
+        self.ok(m.run("enable", "--candidate", "--deadman", "10"))
+        self.assertEqual(m.state()["tree"], "candidate")
+        self.assertEqual(m.state()["phase"], "armed")
+        self.assertIn(f"next_entry={MID}-{KREL737}-pmptrial", m.read("grubenv", True))
+        self.assertIn("module_blacklist=pmp", m.options())
+        m.new_boot(2, trial=True, pmp_dt=True)
+        self.ok(m.run("boot"))
+        self.assertEqual(m.state()["phase"], "trial")
+        self.assertEqual(m.read("esp/m1n1/boot.bin"), m.before)
+        r = self.ok(m.run("status"))
+        self.assertIn("a candidate (candidates.txt), not yet validated", r.stdout)
+        r = self.ok(m.run("commit"))
+        self.assertIn("this was a candidate tree", r.stdout)
+        self.assertEqual(m.state()["phase"], "committed")
+        self.assertNotEqual(m.read("esp/m1n1/boot.bin"), m.before)
+        self.assertNotIn("module_blacklist", m.options())
+
+    def test_a_validated_tree_is_recorded_as_such(self):
+        v = Machine()
+        try:
+            r = self.ok(v.run("enable", "--candidate"))
+            self.assertIn("validated (t6001-j314c", r.stdout)
+            self.assertEqual(v.state()["tree"], "validated")
+        finally:
+            v.cleanup()
+
+    def test_candidate_of_another_kernel(self):
+        m = self.m
+        m.env["APPLE_PMP_KREL"] = m.env["FAKE_DEFAULT"] = KREL
+        os.makedirs(m.path(f"modules/{KREL}/kernel/drivers/soc/apple"), exist_ok=True)
+        m.write(f"modules/{KREL}/kernel/drivers/soc/apple/pmp.ko.xz", b"")
+        m.write(f"entries/{MID}-{KREL}.conf", m.read(f"entries/{MID}-{KREL737}.conf", True).replace(KREL737, KREL))
+        r = m.run("check", "--candidate")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"is candidate for kernel {KREL737}, this is {KREL}", r.stderr)
 
 
 if __name__ == "__main__":

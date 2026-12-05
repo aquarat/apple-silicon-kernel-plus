@@ -6,12 +6,15 @@
 # does, the risks and the recovery.
 #
 #   apple-pmp-enable status            what is on, what is staged
-#   apple-pmp-enable check             can this machine take the PMP? builds the
+#   apple-pmp-enable check [--candidate]
+#                                      can this machine take the PMP? builds the
 #                                      candidate boot.bin in a temporary directory,
 #                                      changes nothing
-#   apple-pmp-enable enable [--dry-run] [--deadman MINUTES]
+#   apple-pmp-enable enable [--dry-run] [--deadman MINUTES] [--candidate]
 #                                      stage a one-shot trial boot with the PMP on
 #                                      (does not restart the machine)
+#   --candidate also accepts a candidate tree (candidates.txt: passes the
+#   checks, never booted with the PMP), for the boot that validates it
 #   apple-pmp-enable verify            on the trial boot: run the boot checks only
 #   apple-pmp-enable commit            on the trial boot: if the checks pass, keep
 #                                      the PMP on for every boot
@@ -44,6 +47,9 @@ KREL=${APPLE_PMP_KREL:-$(uname -r)}
 
 STATE=$STATE_DIR/state
 VALIDATED=$SHARE/validated.txt
+CANDIDATES=$SHARE/candidates.txt
+CANDIDATE_OK=0      # --candidate: rows of $CANDIDATES count too
+TREE_KIND=validated # what prepare() accepted: validated or candidate
 PMPDTB=$LIBEXEC/pmp-dtb
 TRIAL_FLAG=apple_pmp_enable.trial=1
 TRIAL_ARGS="$TRIAL_FLAG panic=10 watchdog.open_timeout=90 softlockup_panic=1 rd.emergency=reboot"
@@ -237,10 +243,25 @@ prepare() {
         if [ "$(basename "${DTB_LIST[$i]}")" = "$BOARD.dtb" ]; then found=1; b=${DTB_LIST[$i]}; fi
     done
     [ $found = 1 ] || die "$BOARD.dtb is not among the device trees update-m1n1 uses ($DTBS)"
-    ROW=$("$PMPDTB" validate --validated "$VALIDATED" --board "$BOARD" "$b") || exit 1
+    local list=$VALIDATED
+    if ! ROW=$("$PMPDTB" validate --validated "$VALIDATED" --board "$BOARD" "$b" 2>"$WORK/validate.err"); then
+        if [ -f "$CANDIDATES" ] && ROW=$("$PMPDTB" validate --validated "$CANDIDATES" --board "$BOARD" "$b" 2>/dev/null); then
+            [ "$CANDIDATE_OK" = 1 ] || die "$b is a candidate tree ($ROW): it passes the checks but has
+  never booted with the PMP. Only the boot that validates it should use it, by someone who
+  can reach macOS recovery: add --candidate (docs/pmp-enable.md, \"Candidate trees\")"
+            list=$CANDIDATES; TREE_KIND=candidate
+        else
+            cat "$WORK/validate.err" >&2
+            exit 1
+        fi
+    fi
     [ "$(cut -d' ' -f2 <<<"$ROW")" = "$KREL" ] ||
-        die "$BOARD's tree is validated for kernel $(cut -d' ' -f2 <<<"$ROW"), this is $KREL"
-    say "device tree $b: validated ($ROW)"
+        die "$BOARD's tree is $TREE_KIND for kernel $(cut -d' ' -f2 <<<"$ROW"), this is $KREL"
+    if [ "$TREE_KIND" = candidate ]; then
+        say "device tree $b: CANDIDATE, never booted with the PMP ($ROW)"
+    else
+        say "device tree $b: validated ($ROW)"
+    fi
 
     BEFORE=$(esp_dir)/boot.bin
     assemble "$WORK/rebuilt.bin" "${DTB_LIST[@]}" || die "cannot assemble boot.bin from $SYSCONFIG's inputs"
@@ -254,7 +275,7 @@ prepare() {
   The trial must change only the PMP. $hint"
     fi
     say "$BEFORE reproduces from m1n1 + ${#DTB_LIST[@]} device trees + U-Boot"
-    "$PMPDTB" patch --validated "$VALIDATED" --board "$BOARD" "$b" "$WORK/$BOARD.dtb" || exit 1
+    "$PMPDTB" patch --validated "$list" --board "$BOARD" "$b" "$WORK/$BOARD.dtb" || exit 1
     for i in "${!DTB_LIST[@]}"; do
         if [ "${DTB_LIST[$i]}" = "$b" ]; then patched+=("$WORK/$BOARD.dtb"); else patched+=("${DTB_LIST[$i]}"); fi
     done
@@ -366,6 +387,7 @@ cmd_status() {
     [ -f "$esp/boot.bin.pre-pmp" ] && echo "ESP boot.bin.pre-pmp $(short "$(sum "$esp/boot.bin.pre-pmp")")... (the boot.bin from before the PMP)"
     if [ -f "$STATE" ]; then
         echo "state               $(phase) (since $(st date))"
+        [ "$(st tree)" = candidate ] && echo "                    device tree: a candidate (candidates.txt), not yet validated"
         if [ -n "$(st note)" ]; then echo "                    $(st note)"; fi
     else
         echo "state               never enabled"
@@ -374,6 +396,13 @@ cmd_status() {
 
 cmd_check() {
     local w
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --candidate) CANDIDATE_OK=1 ;;
+        *) die "unknown option $1" ;;
+        esac
+        shift
+    done
     w=$(mktemp -d) || exit 1
     # shellcheck disable=SC2064
     trap "rm -rf '$w'" EXIT
@@ -387,6 +416,7 @@ cmd_enable() {
         case $1 in
         --dry-run) dry=1 ;;
         --deadman) [ $# -ge 2 ] || die "--deadman takes minutes"; min=$2; shift ;;
+        --candidate) CANDIDATE_OK=1 ;;
         *) die "unknown option $1" ;;
         esac
         shift
@@ -417,6 +447,8 @@ Then, at your next restart: the trial boot puts the old boot.bin back as soon as
 early user space; 'apple-pmp-enable commit' within $min minutes keeps the PMP; otherwise the
 machine restarts into the old state.
 EOF
+        [ "$TREE_KIND" = candidate ] &&
+            echo "The device tree is a CANDIDATE (never booted with the PMP): have macOS recovery at hand."
         return 0
     fi
 
@@ -437,7 +469,7 @@ EOF
     esp_write "$BEFORE" "$esp/boot.bin.pre-pmp" || die "cannot save $esp/boot.bin.pre-pmp"
     recovery_note > "$esp/PMP-RECOVERY.txt.new" && mv -f "$esp/PMP-RECOVERY.txt.new" "$esp/PMP-RECOVERY.txt"
     st_set phase=arming "date=$(date -u +%FT%TZ)" "kernel=$KREL" "board=$BOARD" "esp_dir=$esp" \
-        "before_sha=$before_sha" "candidate_sha=$cand_sha" added_blacklist=yes entry= boot_id= note= ||
+        "before_sha=$before_sha" "candidate_sha=$cand_sha" "tree=$TREE_KIND" added_blacklist=yes entry= boot_id= note= ||
         die "cannot write $STATE; nothing is staged"
 
     if ! id=$(install_trial_bits "$src" "$min") || [ -z "$id" ] ||
@@ -580,6 +612,8 @@ cmd_commit() {
         die "committed (boot.bin has the PMP, the trial is cleaned up), but $STATE could not be
   written, so 'status' still shows the trial. Free space under $STATE_DIR."
     logk "committed: the PMP stays on (boot.bin $(short "$(st candidate_sha)")...). The previous image stays as m1n1/boot.bin.pre-pmp."
+    [ "$(st tree)" = candidate ] && say "this was a candidate tree: record the result (docs/pmp-enable.md, \"Candidate trees\")
+  so that its row can move to validated.txt"
     cat <<EOF
 A kernel or m1n1 update that runs update-m1n1 writes stock device trees again, which turns the
 PMP off; run 'apple-pmp-enable enable' again after such an update once this package lists the
@@ -646,7 +680,7 @@ cmd_disable() {
 
 case "${1:-}" in
 status) cmd_status ;;
-check) cmd_check ;;
+check) shift; cmd_check "$@" ;;
 enable) shift; cmd_enable "$@" ;;
 verify) cmd_verify ;;
 commit) cmd_commit ;;
@@ -654,6 +688,6 @@ abort) cmd_abort ;;
 disable) cmd_disable ;;
 boot) cmd_boot ;;
 deadman) cmd_deadman ;;
--h|--help|help) sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//' ;;
-*) sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+-h|--help|help) sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

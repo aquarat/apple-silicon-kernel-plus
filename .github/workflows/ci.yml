@@ -42,7 +42,7 @@ jobs:
         run: tests/kernel-build-check/test-owning-dirs.sh
       - name: apple-ave tests (synthetic files, no network)
         run: python3 -m unittest discover -s packages/apple-ave/tests -v
-      - name: apple-pmp-enable tests (the 7.3.4 device trees, a fake machine)
+      - name: apple-pmp-enable tests (the 7.3.4 and 7.3.7 device trees, a fake machine)
         run: cd packages/apple-pmp-enable && python3 -m unittest discover -s tests -v
       - name: Specs parse (rpmspec -P)
         run: |

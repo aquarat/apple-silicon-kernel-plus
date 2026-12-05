@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Candidate device trees (docs/pmp-enable.md, "Candidate trees"): stock trees
+# of a newer kernel that pass `pmp-dtb check` against a -DAPPLE_USE_PMP build
+# of the same source, but have NOT yet booted with the PMP. apple-pmp-enable
+# uses a row here only with `check --candidate` / `enable --candidate`, for the
+# validation boot itself (with access to macOS recovery). Once that boot
+# passes, the row moves to validated.txt. Same columns as validated.txt.
+#
+# board       kernel the tree comes from                   stock sha256                                                      patched digest                                                    machine
+t6000-j314s   7.3.7-900.asahiwip.plus1.fc44.aarch64+16k   011b5b3d4baa950cf76113515236d9640273939291276b59630bef6385b67e1a  402614fe63db6a9399f25e3a1be4d173c84b7665955b1462540f6b0f164385f1  M1 Pro 14-inch MacBook Pro (2021)
+t6001-j314c   7.3.7-900.asahiwip.plus1.fc44.aarch64+16k   7fd2f3093325ca503226a362a2a0fdc4c000b4eece824ad5e630c96d14372c5f  7c857e03779c6fd7e1a3fc7bef9f000d4aee61ddab5896f346b321c00b0028bb  M1 Max 14-inch MacBook Pro (2021)
+t6001-j375c   7.3.7-900.asahiwip.plus1.fc44.aarch64+16k   fde1280d79bf0bf89ba2555bbd1b5ae3c83773abb60a8dd5834b07f081360f18  67c8f0854f5de1f14e0e6fc653a4a4faf87439ec139f679d081f724b90f1ec71  M1 Max Mac Studio (2022)
+#
+# 7.3.7 trees that pass `check` but are not listed: t6000-j316s, t6001-j316c
+# (16-inch MacBook Pro; no validation machine). t6002-j375d still has no flag
+# build (die 1's MSR scalers reference report entries that do not exist);
+# t8112 is not supported (validated.txt).
