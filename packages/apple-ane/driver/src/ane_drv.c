@@ -434,6 +434,10 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 		goto unlock;
 	}
 
+	/* Raise the performance level before the job starts (no-op when off
+	 * or already raised); a failure leaves the boot level. */
+	ane_perf_busy(ane);
+
 	err = ane_tm_enqueue(ane, &req);
 	if (err < 0)
 		goto unlock;
@@ -459,6 +463,8 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 				   ane->last_tmst);
 
 unlock:
+	/* Restart the release hold (no-op when no level is requested). */
+	ane_perf_done(ane);
 	mutex_unlock(&ane->engine_lock);
 put:
 	drm_gem_object_put(btsp);
@@ -488,7 +494,16 @@ static struct attribute *ane_dev_attrs[] = {
 	&dev_attr_wedged.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(ane_dev);
+
+static const struct attribute_group ane_dev_group = {
+	.attrs = ane_dev_attrs,
+};
+
+static const struct attribute_group *ane_dev_groups[] = {
+	&ane_dev_group,
+	&ane_perf_group,
+	NULL,
+};
 
 /*
  * ane_stats sysfs file (coreglass producer contract, no root needed):
@@ -693,6 +708,9 @@ static void ane_drm_postclose(struct drm_device *drm, struct drm_file *file)
 {
 	struct ane_device *ane = drm->dev_private;
 
+	/* With the only client gone no job can follow: drop the level now.
+	 * ane_drm_release still holds the device powered here. */
+	ane_perf_idle(ane, false);
 	atomic_set(&ane->client_open, 0);
 }
 
@@ -847,16 +865,15 @@ release_node:
 	return ret;
 }
 
+/* The engine's own domains come first; an optional sixth, "perf", is the
+ * PMP report that ane_perf.c holds only while a level is requested. */
+#define ANE_ENGINE_DOMAINS 5
+
 static int ane_attach_genpd(struct ane_device *ane)
 {
 	struct device *dev = ane->dev;
 
-	ane->pd_count = of_count_phandle_with_args(
-		dev->of_node, "power-domains", "#power-domain-cells");
-	if (ane->pd_count < 1)
-		return ane->pd_count < 0 ? ane->pd_count : -EINVAL;
-	if (ane->pd_count == 1)
-		return dev->pm_domain ? 0 : -EPROBE_DEFER;
+	ane->pd_count = ANE_ENGINE_DOMAINS;
 
 	ane->pd_dev = devm_kcalloc(dev, ane->pd_count, sizeof(*ane->pd_dev),
 				   GFP_KERNEL);
@@ -963,14 +980,17 @@ static int ane_platform_probe(struct platform_device *pdev)
 	struct resource *engine;
 	struct ane_device *ane;
 	struct drm_device *drm;
-	int err;
+	int domains, err;
 
 	if (!of_machine_is_compatible("apple,t6001") || PAGE_SIZE != SZ_16K)
 		return -ENODEV;
 	engine = platform_get_resource_byname(pdev, IORESOURCE_MEM, "engine");
+	domains = of_count_phandle_with_args(np, "power-domains", "#power-domain-cells");
 	if (!engine || engine->start != 0x285c04000ULL ||
 	    resource_size(engine) != 0x24000 ||
-	    of_count_phandle_with_args(np, "power-domains", "#power-domain-cells") != 5)
+	    (domains != ANE_ENGINE_DOMAINS &&
+	     (domains != ANE_ENGINE_DOMAINS + 1 ||
+	      of_property_match_string(np, "power-domain-names", "perf") != ANE_ENGINE_DOMAINS)))
 		return -EINVAL;
 	err = ane_validate_darts(np);
 	if (err)
@@ -1032,6 +1052,8 @@ static int ane_platform_probe(struct platform_device *pdev)
 	err = ane_iommu_domain_init(ane);
 	if (err < 0)
 		goto detach_genpd;
+	/* Optional and off by default; never fails the probe. */
+	ane_perf_init(ane);
 
 	/*
 	 * Managed runtime PM from here on. This resume is what raises the
@@ -1077,6 +1099,7 @@ free_stats:
 put_pm:
 	pm_runtime_put_noidle(dev);
 disable_pm:
+	ane_perf_fini(ane);
 	pm_runtime_disable(dev);
 	pm_runtime_dont_use_autosuspend(dev);
 	drm_mm_takedown(&ane->mm);
@@ -1093,6 +1116,7 @@ static void ane_platform_remove(struct platform_device *pdev)
 	/* Powered and pinned for the teardown: the unmaps below flush the
 	 * DART TLBs, and no autosuspend may race the genpd detach. */
 	pm_runtime_get_sync(ane->dev);
+	ane_perf_fini(ane);
 
 	mutex_lock(&ane->engine_lock);
 	ane->removed = true;
@@ -1135,16 +1159,29 @@ static int __maybe_unused ane_runtime_resume(struct device *dev)
 	return ane_tm_enable(dev_get_drvdata(dev));
 }
 
+/* A requested performance level never outlives the running system. */
+static int __maybe_unused ane_system_suspend(struct device *dev)
+{
+	ane_perf_idle(dev_get_drvdata(dev), false);
+	return pm_runtime_force_suspend(dev);
+}
+
+static void ane_platform_shutdown(struct platform_device *pdev)
+{
+	ane_perf_idle(platform_get_drvdata(pdev), true);
+}
+
 // clang-format off
 static const struct dev_pm_ops ane_pm_ops = {
 	SET_RUNTIME_PM_OPS(ane_runtime_suspend, ane_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(ane_system_suspend, pm_runtime_force_resume)
 };
 // clang-format on
 
 static struct platform_driver ane_platform_driver = {
     .probe  = ane_platform_probe,
     .remove = ane_platform_remove,
+    .shutdown = ane_platform_shutdown,
     .driver =
 	{
 	    .name	    = "ane",

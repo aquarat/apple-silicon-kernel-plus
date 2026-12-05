@@ -74,6 +74,104 @@ correctly. It now accepts counts up to each line's depth. Line 0's oldest
 entries may be lost; the terminal event is a job's newest, so completion
 detection is unaffected.
 
+## Busy-queue performance level (0.5.14.5, off by default)
+
+Without a request the engine runs at the level the boot loader left (the
+"boot level"). `perf_level=5` makes the driver request level 5 while jobs
+arrive and release it `perf_hold_ms` after the last one (default
+50 ms). Both can be changed at run time in the device's sysfs
+directory (`perf_level`, `perf_hold_ms`); `perf_state` reports the state,
+raise and release counts and times, and the clock-control readback.
+
+* **Raise:** the first submit that finds no level requested raises it
+  before its job starts. It takes a runtime-PM reference on the engine,
+  turns clock control on, holds the engine's PMP power-state report on
+  (power domain `perf`), issues the level command and writes the ANE0 DVFS
+  request (slot 4) through `apple_pmp_dvfs_request()`. Level 5 reads back
+  clock control on and command `0x80000055`.
+* **Release:** a delayed work, `perf_hold_ms` after the last completed job,
+  and at once on the last close, system sleep and shutdown. The steps run
+  in reverse and read back off / `0x80000000`; the engine then autosuspends
+  as usual.
+* **Locking:** raise and release run under the lock that serialises jobs,
+  so the level never changes while a job runs.
+* **Failures:** a failed step undoes what was set, keeps the boot level and
+  disables the policy until the driver is reloaded; the submit still runs.
+  If the PMP is not running the submit runs at the boot level and nothing
+  is written. A wedged engine keeps its level until the restart.
+* **Device tree:** the clock-control window (reg `dvfs`, 16 KiB at
+  `0x285868000`) and the PMP report entry `report@a` (power domain `perf`)
+  are added to the J314c tree by kernel patch 0074, which also enables
+  `report@a` (it registers powered off). Without them the policy is
+  unavailable and the driver behaves as 0.5.14.4. The driver now accepts a
+  sixth power domain only if it is named `perf`; drivers before 0.5.14.5
+  reject a tree with six, so update the driver before the tree. On the
+  laptop the tree comes from the boot loader's stage 2, not from the
+  kernel package (see above).
+
+**Measured (2026-12-05, J314c, private lab kernel with the same policy
+code; the proposed tree was applied to the live tree before binding).**
+Recognizer and detector programs of the face pipeline, outputs compared
+byte for byte with the boot-level outputs on every call; v2 lag-robust
+energy (SMC total system power, 4 s tail), mJ per call.
+
+Back-to-back calls, three rotated rounds:
+
+| Model, mode | p50 / p95 ms | Device ms | Gross | Above idle |
+|---|---|---:|---:|---:|
+| Recognizer, boot level | 15.6 / 17.7 | 11.90 | 136 | 60 |
+| Recognizer, fixed level 5 | 11.2 / 11.8 | 7.22 | 128 | 75 |
+| Recognizer, policy | 10.9 / 11.8 | 7.22 | 128 | 75 |
+| Detector, boot level | 24.6 / 28.0 | 19.90 | 200 | 78 |
+| Detector, fixed level 5 | 14.2 / 15.7 | 9.77 | 163 | 95 |
+| Detector, policy | 13.8 / 15.3 | 9.77 | 163 | 96 |
+
+Recognizer calls separated by idle gaps (two rounds; the block includes
+each call's gap, so energy per call includes what the level costs while
+idle):
+
+| Gap | Mode | p50 ms | Gross | Above idle | Raises per call |
+|---:|---|---:|---:|---:|---:|
+| 0.1 s | boot level | 19.6 | 598 | 41 | 0 |
+| 0.1 s | policy, hold 50 ms | 21.2 | 652 | 103 | 1 |
+| 0.1 s | policy, hold 250 ms | 14.9 | 667 | 148 | once |
+| 0.1 s | fixed level 5 | 14.9 | 693 | 177 | once |
+| 1 s | boot level | 19.6 | 4,771 | 300 | 0 |
+| 1 s | policy, hold 50 ms | 21.1 | 4,767 | 208 | 1 |
+| 1 s | policy, hold 2,000 ms | 14.9 | 5,401 | 977 | once |
+| 1 s | fixed level 5 | 14.9 | 5,387 | 897 | once |
+| 5 s | boot level | 19.8 | 22,647 | 281 | 0 |
+| 5 s | policy, hold 50 ms | 21.2 | 22,521 | 61 | 1 |
+| 5 s | policy, hold 250 / 2,000 ms | 21.4 / 21.3 | 22,781 / 23,993 | 554 / 1,775 | 1 |
+| 5 s | fixed level 5 | 15.0 | 25,956 | 3,392 | once |
+
+Idle, 60 s means, two rotated rounds: never raised 4.39 W; after a burst,
+once the hold and autosuspend expired, 4.44 W; engine powered at the boot
+level 4.49 W; level 5 held with the engine powered 5.12 W. Holding the
+level costs about 0.6 W over the powered engine, and release returns the
+machine to the never-raised idle. Above-idle energy at single-call gaps
+of 5 s is within the run-to-run spread (about ±0.3 J per call).
+
+* A raise takes about 6 ms and a release about 6 ms (maxima 9.4 and
+  10.0 ms). Raising per call therefore costs the recognizer about 1.5 ms
+  more than the boot level (21.2 vs 19.6 ms): the level is only worth it
+  when jobs follow each other within the hold.
+* Holding the level through idle gaps costs more energy than it saves. The
+  default hold is therefore short (50 ms): it bridges back-to-back jobs and
+  the detector's two submissions per call, not gaps between requests.
+* With back-to-back work the policy gives fixed level 5's latency and
+  gross energy (recognizer −30 % p50, −6 % gross; detector −44 % p50,
+  −19 % gross) at about 24 % more energy above idle per call.
+* Stress: 2,633 raise/release cycles (recognizer, hold 20 ms) and 1,096
+  (detector, hold 250 ms, 2,230 calls) with every output exact, no wedge,
+  no DART fault and no policy error.
+
+Not tested: the tree booted from the boot loader (the lab applied the
+same properties at run time), other levels than 5, and concurrent
+clients. Out of scope: system sleep with a level held. The primary use is
+a server that does not sleep; the suspend path releases the level, but no
+sleep/wake cycle was run with it.
+
 ## SID 15 and provenance
 
 On the private test kernel, each multiply or add produced one middle-bank

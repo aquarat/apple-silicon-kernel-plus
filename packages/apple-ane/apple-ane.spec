@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.4
-Release:        2%{?dist}
+Version:        0.5.14.5
+Release:        1%{?dist}
 Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
@@ -38,6 +38,12 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_usrsrc}/apple-ane-%{version}
 
 %changelog
+* Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.5-1
+- Optional busy-queue performance level (perf_level, default off): raise
+  the engine's level while jobs arrive, release it perf_hold_ms (50) after
+  the last job.
+  Needs the J314c tree's dvfs/perf resources (kernel patch 0074).
+
 * Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.4-2
 - DKMS also builds for 16K Asahi 7.3.7 kernels (the kernel's 7.3.7
   rebase carries 0070-0073 unchanged); the source is unchanged.
