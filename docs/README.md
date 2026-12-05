@@ -22,9 +22,10 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.4 `plus9`; what the rebase from 7.3.1
-changed (pins, release ordering, the dropped 0003, configs, tests) is in
-[kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md).
+The current patch set is that of 7.3.7 `plus1`; what the rebase from 7.3.4
+changed (pins, release ordering, the dropped 0040, configs, checks) is in
+[kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md), and the one from 7.3.1
+(the dropped 0003, tests) in [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md).
 
 | patch file | topic | document |
 |---|---|---|
@@ -54,7 +55,7 @@ changed (pins, release ordering, the dropped 0003, configs, tests) is in
 | `0035-dt-bindings-power-apple-Add-the-PMP-power-state-repo.patch` | PMP: report-node binding | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0036-pmdomain-apple-pmp-report-Report-a-block-only-while-.patch` | PMP: report a block while its driver is bound | [pmp-gpu-report.md](pmp-gpu-report.md) |
 | `0037-arm64-dts-apple-t600x-Report-the-GPU-to-the-PMP-whil.patch` | PMP: report the GPU (t6000/t6001) | [pmp-gpu-report.md](pmp-gpu-report.md) |
-| `0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` | btrfs: fs-verity verifies only the range read (mainline backport) | [btrfs-fsverity-partial-folio.md](btrfs-fsverity-partial-folio.md) |
+| `0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` (**retired** in 7.3.7 `plus1`: Fedora's 7.3.7 patch has the fix) | btrfs: fs-verity verifies only the range read (mainline backport) | [btrfs-fsverity-partial-folio.md](btrfs-fsverity-partial-folio.md) |
 | `0041-cpuidle-apple-Make-the-power-down-state-s-timing-tun.patch` | cpuidle-apple: power-down residency and exit latency as parameters | [cpuidle-apple-pd-residency.md](cpuidle-apple-pd-residency.md) (A/B: [cpu-power-ab.md](cpu-power-ab.md)) |
 | `0042-cpufreq-Lower-cpuinfo.max_freq-again-when-software-b.patch` | cpufreq: boost=0 after boost=1 restores the non-boost limit | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
 | `0043-arch_topology-Include-boost-frequencies-in-the-capac.patch` | arch_topology: boost frequencies in the capacity reference (schedutil can use boost) | [cpufreq-boost-limits.md](cpufreq-boost-limits.md) |
@@ -112,6 +113,7 @@ packaging, explained in the package READMEs and in LICENSING.md.
 |---|---|
 | [kvm-macos-guests.md](kvm-macos-guests.md) | using the KVM patches for macOS guests: switches and checks |
 | [kvm-pauth-provenance.md](kvm-pauth-provenance.md) | how kernel patch 0001 was written (clean-room process, sources, incidents, tests) |
+| [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md) | the move from 7.3.4 `plus9` to 7.3.7 `plus1`: pins, release ordering, the dropped 0040, the new config symbol, DKMS packages, compile checks (not booted yet) |
 | [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md) | the move from 7.3.1 `plus4` to 7.3.4 `plus5`: pins, release ordering, patch and config changes, tests (M1 Max and M1 Pro) |
 | [cpu-power-ab.md](cpu-power-ab.md) | the CPU idle and frequency power switches (0041-0043 and config) and how to A/B them: parameters, what to measure, baseline idle statistics, results on an M1 Max |
 | [benchmarks.md](benchmarks.md) | measured results of the patches and packages, as charts and tables, each citing the document it comes from; charts drawn by `scripts/bench-charts.py` from [data/benchmarks.json](data/benchmarks.json) into `img/` |

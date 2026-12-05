@@ -41,7 +41,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 54 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/net/thunderbolt/main.c b/drivers/net/thunderbolt/main.c
-index 0f1fdfe45..5e338b7d4 100644
+index 0f1fdfe..5e338b7 100644
 --- a/drivers/net/thunderbolt/main.c
 +++ b/drivers/net/thunderbolt/main.c
 @@ -837,8 +837,16 @@ static bool tbnet_check_frame(struct tbnet *net, const struct tbnet_frame *tf,

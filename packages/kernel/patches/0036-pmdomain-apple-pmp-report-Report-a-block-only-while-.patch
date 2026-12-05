@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 14:33:28 +0000
-Subject: [PATCH 36/37] pmdomain: apple: pmp-report: Report a block only while
- its driver is bound
+Subject: [PATCH] pmdomain: apple: pmp-report: Report a block only while its
+ driver is bound
 
 On t6000/t6001 the PMP runs its own bandwidth-driven fabric and DRAM
 controller DVFS for the GPU, but only for a GPU that has been reported
@@ -36,7 +36,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 188 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
-index b1194f0eb..a258de8c0 100644
+index b1194f0..a258de8 100644
 --- a/drivers/pmdomain/apple/pmp-report.c
 +++ b/drivers/pmdomain/apple/pmp-report.c
 @@ -7,11 +7,16 @@
@@ -272,6 +272,3 @@ index b1194f0eb..a258de8c0 100644
  	if (of_property_read_bool(node, "apple,always-on")) {
  		ent->genpd.flags |= GENPD_FLAG_ACTIVE_WAKEUP;
  		apple_pmp_report_set_state(&ent->genpd, true);
--- 
-2.56.0
-

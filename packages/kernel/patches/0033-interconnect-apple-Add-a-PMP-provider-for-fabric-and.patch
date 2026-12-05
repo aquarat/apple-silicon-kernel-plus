@@ -46,7 +46,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  create mode 100644 include/linux/soc/apple/pmp-icc.h
 
 diff --git a/drivers/interconnect/Kconfig b/drivers/interconnect/Kconfig
-index 882dcb0b4..a66360bea 100644
+index 882dcb0..a66360b 100644
 --- a/drivers/interconnect/Kconfig
 +++ b/drivers/interconnect/Kconfig
 @@ -11,6 +11,7 @@ menuconfig INTERCONNECT
@@ -58,7 +58,7 @@ index 882dcb0b4..a66360bea 100644
  source "drivers/interconnect/mediatek/Kconfig"
  source "drivers/interconnect/qcom/Kconfig"
 diff --git a/drivers/interconnect/Makefile b/drivers/interconnect/Makefile
-index dc4c7b657..6ebe0622c 100644
+index dc4c7b6..6ebe062 100644
 --- a/drivers/interconnect/Makefile
 +++ b/drivers/interconnect/Makefile
 @@ -4,6 +4,7 @@ CFLAGS_core.o				:= -I$(src)
@@ -71,7 +71,7 @@ index dc4c7b657..6ebe0622c 100644
  obj-$(CONFIG_INTERCONNECT_QCOM)		+= qcom/
 diff --git a/drivers/interconnect/apple/Kconfig b/drivers/interconnect/apple/Kconfig
 new file mode 100644
-index 000000000..1110bfa19
+index 0000000..1110bfa
 --- /dev/null
 +++ b/drivers/interconnect/apple/Kconfig
 @@ -0,0 +1,12 @@
@@ -89,7 +89,7 @@ index 000000000..1110bfa19
 +	  controller at low performance levels while the CPUs stream memory.
 diff --git a/drivers/interconnect/apple/Makefile b/drivers/interconnect/apple/Makefile
 new file mode 100644
-index 000000000..6a038364a
+index 0000000..6a03836
 --- /dev/null
 +++ b/drivers/interconnect/apple/Makefile
 @@ -0,0 +1,2 @@
@@ -97,7 +97,7 @@ index 000000000..6a038364a
 +obj-$(CONFIG_INTERCONNECT_APPLE_PMP) += pmp-icc.o
 diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
 new file mode 100644
-index 000000000..face9ca93
+index 0000000..face9ca
 --- /dev/null
 +++ b/drivers/interconnect/apple/pmp-icc.c
 @@ -0,0 +1,244 @@
@@ -346,7 +346,7 @@ index 000000000..face9ca93
 +};
 +builtin_platform_driver(apple_pmp_icc_driver);
 diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
-index 67b443508..b1194f0eb 100644
+index 67b4435..b1194f0 100644
 --- a/drivers/pmdomain/apple/pmp-report.c
 +++ b/drivers/pmdomain/apple/pmp-report.c
 @@ -138,6 +138,11 @@ static void apple_pmp_dvfs_all(struct apple_pmp_report *rep, bool restore)
@@ -382,7 +382,7 @@ index 67b443508..b1194f0eb 100644
  
 diff --git a/include/linux/soc/apple/pmp-icc.h b/include/linux/soc/apple/pmp-icc.h
 new file mode 100644
-index 000000000..54597037d
+index 0000000..5459703
 --- /dev/null
 +++ b/include/linux/soc/apple/pmp-icc.h
 @@ -0,0 +1,20 @@

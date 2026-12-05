@@ -1,4 +1,4 @@
-From dc3fcecad21f3360a09f97f9c118690e248c1992 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 08:36:19 +0000
 Subject: [PATCH] iommu/apple-dart: admit and program only the T6001 ANE
@@ -412,6 +412,3 @@ index 399f8f8..fc151e2 100644
  MODULE_DESCRIPTION("IOMMU API for Apple's DART");
  MODULE_AUTHOR("Sven Peter <sven@svenpeter.dev>");
  MODULE_LICENSE("GPL v2");
--- 
-2.56.0
-

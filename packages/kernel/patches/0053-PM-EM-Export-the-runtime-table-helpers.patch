@@ -22,7 +22,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 3 insertions(+)
 
 diff --git a/kernel/power/energy_model.c b/kernel/power/energy_model.c
-index d19a65461..cb7f24de1 100644
+index d19a654..cb7f24d 100644
 --- a/kernel/power/energy_model.c
 +++ b/kernel/power/energy_model.c
 @@ -201,6 +201,7 @@ void em_table_free(struct em_perf_table *table)

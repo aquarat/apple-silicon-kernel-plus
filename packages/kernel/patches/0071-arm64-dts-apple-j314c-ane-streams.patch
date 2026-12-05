@@ -1,4 +1,4 @@
-From 579eeecb92d0c5a7f33dae6b1b066feb4443f209 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 08:08:02 +0000
 Subject: [PATCH] arm64: dts: apple: describe the J314c ANE stream assignments
@@ -90,6 +90,3 @@ index 565fe2d..29ffe5f 100644
 +&ps_ane_set2 { status = "okay"; };
 +&ps_ane_set3 { status = "okay"; };
 +&ps_ane_set4 { status = "okay"; };
--- 
-2.56.0
-

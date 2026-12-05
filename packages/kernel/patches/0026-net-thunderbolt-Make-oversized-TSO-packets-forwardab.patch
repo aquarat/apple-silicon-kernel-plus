@@ -49,7 +49,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 93 insertions(+)
 
 diff --git a/drivers/net/thunderbolt/main.c b/drivers/net/thunderbolt/main.c
-index 210a0cbd6..0f1fdfe45 100644
+index 210a0cb..0f1fdfe 100644
 --- a/drivers/net/thunderbolt/main.c
 +++ b/drivers/net/thunderbolt/main.c
 @@ -22,8 +22,10 @@

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:56:56 +0000
-Subject: [PATCH 47/49] soc: apple: cpu-memvote: Handle up to six CPU clusters
+Subject: [PATCH] soc: apple: cpu-memvote: Handle up to six CPU clusters
 
 t6002 joins two t6001 dies: each has an E cluster and two P clusters,
 so its cpu-map has cluster0-5, and topology_cluster_id() gives the
@@ -22,7 +22,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 9 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
-index b4177d53b6f3..71fb2064f301 100644
+index b4177d5..71fb206 100644
 --- a/drivers/soc/apple/cpu-memvote.c
 +++ b/drivers/soc/apple/cpu-memvote.c
 @@ -20,7 +20,7 @@
@@ -62,7 +62,7 @@ index b4177d53b6f3..71fb2064f301 100644
  	 * cpufreq policy is needed yet.
  	 */
 diff --git a/include/linux/soc/apple/pmp-icc.h b/include/linux/soc/apple/pmp-icc.h
-index 54597037dcb9..c679bde814c1 100644
+index 5459703..c679bde 100644
 --- a/include/linux/soc/apple/pmp-icc.h
 +++ b/include/linux/soc/apple/pmp-icc.h
 @@ -11,6 +11,10 @@

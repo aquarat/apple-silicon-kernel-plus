@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:56:24 +0000
-Subject: [PATCH 46/49] interconnect: apple: pmp-icc: Check the agents' slots
- against the ADT
+Subject: [PATCH] interconnect: apple: pmp-icc: Check the agents' slots against
+ the ADT
 
 The provider's per-SoC tables say which dashboard slot each agent
 (CPU cluster, encoder) owns. A wrong slot would put a request into
@@ -35,7 +35,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 87 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/interconnect/apple/pmp-icc.c b/drivers/interconnect/apple/pmp-icc.c
-index 896ce7ae8fab..daeddb301730 100644
+index 896ce7a..daeddb3 100644
 --- a/drivers/interconnect/apple/pmp-icc.c
 +++ b/drivers/interconnect/apple/pmp-icc.c
 @@ -17,13 +17,27 @@

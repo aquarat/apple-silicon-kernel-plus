@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: aquarat <3090997+aquarat@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:55:41 +0000
-Subject: [PATCH 45/49] pmdomain: apple: pmp-report: Add t8112's DVFS request
- slots
+Subject: [PATCH] pmdomain: apple: pmp-report: Add t8112's DVFS request slots
 
 The DVFS request interface (apple_pmp_dvfs_request()) only knows where
 t600x keeps its request slots. Add t8112's: SOC-DEV-DVFS starts at
@@ -23,7 +22,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 3 insertions(+)
 
 diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
-index a258de8c0ea3..d7069a70f085 100644
+index a258de8..d7069a7 100644
 --- a/drivers/pmdomain/apple/pmp-report.c
 +++ b/drivers/pmdomain/apple/pmp-report.c
 @@ -219,6 +219,9 @@ static const struct apple_pmp_report_offsets apple_pmp_offsets_t8112 = {

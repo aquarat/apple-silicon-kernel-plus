@@ -37,7 +37,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 30 insertions(+)
 
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index 78bfc0e32..dd20d196a 100644
+index bdfd662..d40f7bc 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
 @@ -787,6 +787,24 @@ struct uclamp_se {
@@ -65,7 +65,7 @@ index 78bfc0e32..dd20d196a 100644
  union rcu_special {
  	struct {
  		u8			blocked;
-@@ -924,6 +942,11 @@ struct task_struct {
+@@ -926,6 +944,11 @@ struct task_struct {
  	struct uclamp_se		uclamp[UCLAMP_CNT];
  #endif
  
@@ -78,7 +78,7 @@ index 78bfc0e32..dd20d196a 100644
  
  #ifdef CONFIG_PREEMPT_NOTIFIERS
 diff --git a/init/Kconfig b/init/Kconfig
-index 8f32fb589..d18f9c897 100644
+index 8f32fb5..d18f9c8 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
 @@ -951,6 +951,13 @@ config SCHED_PROXY_EXEC

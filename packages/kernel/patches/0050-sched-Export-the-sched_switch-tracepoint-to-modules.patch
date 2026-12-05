@@ -26,7 +26,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  1 file changed, 6 insertions(+)
 
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 1754d9f95..fa44f3571 100644
+index 645111c..9ddb10c 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -127,6 +127,12 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_dl_update_tp);

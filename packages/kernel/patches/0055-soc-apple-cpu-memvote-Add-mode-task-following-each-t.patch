@@ -58,7 +58,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  4 files changed, 181 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/soc/apple/Kconfig b/drivers/soc/apple/Kconfig
-index 7304a5cf1..6767b0a80 100644
+index 7304a5c..6767b0a 100644
 --- a/drivers/soc/apple/Kconfig
 +++ b/drivers/soc/apple/Kconfig
 @@ -128,6 +128,7 @@ config APPLE_CPU_MEMVOTE
@@ -82,7 +82,7 @@ index 7304a5cf1..6767b0a80 100644
  endmenu
  
 diff --git a/drivers/soc/apple/cpu-memvote-engine.c b/drivers/soc/apple/cpu-memvote-engine.c
-index fa706479c..21d577627 100644
+index fa70647..21d5776 100644
 --- a/drivers/soc/apple/cpu-memvote-engine.c
 +++ b/drivers/soc/apple/cpu-memvote-engine.c
 @@ -13,8 +13,17 @@
@@ -396,7 +396,7 @@ index fa706479c..21d577627 100644
  
  static void mvx_maint(struct work_struct *work)
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
-index 4f08396ff..d01525b36 100644
+index 4f08396..d01525b 100644
 --- a/drivers/soc/apple/cpu-memvote.c
 +++ b/drivers/soc/apple/cpu-memvote.c
 @@ -17,10 +17,11 @@
@@ -442,7 +442,7 @@ index 4f08396ff..d01525b36 100644
  		delay = HZ;
  		goto out;
 diff --git a/drivers/soc/apple/cpu-memvote.h b/drivers/soc/apple/cpu-memvote.h
-index c227a0c4d..440e9ddca 100644
+index c227a0c..440e9dd 100644
 --- a/drivers/soc/apple/cpu-memvote.h
 +++ b/drivers/soc/apple/cpu-memvote.h
 @@ -18,6 +18,7 @@ enum memvote_mode {

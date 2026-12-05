@@ -32,7 +32,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  2 files changed, 9 insertions(+)
 
 diff --git a/drivers/thunderbolt/apple.c b/drivers/thunderbolt/apple.c
-index 530008cc8..1e6d2e583 100644
+index 530008c..1e6d2e5 100644
 --- a/drivers/thunderbolt/apple.c
 +++ b/drivers/thunderbolt/apple.c
 @@ -531,6 +531,11 @@ static int apple_nhi_probe(struct platform_device *pdev)
@@ -48,7 +48,7 @@ index 530008cc8..1e6d2e583 100644
  	anhi->nhi.ring_layout = &apple_nhi_ring_layout;
  	anhi->nhi.iobase = anhi->nhi_base;
 diff --git a/include/linux/thunderbolt.h b/include/linux/thunderbolt.h
-index 2efeb03e9..52dbf5508 100644
+index 2efeb03..52dbf55 100644
 --- a/include/linux/thunderbolt.h
 +++ b/include/linux/thunderbolt.h
 @@ -512,6 +512,9 @@ void tb_service_properties_changed(struct tb_service *svc);

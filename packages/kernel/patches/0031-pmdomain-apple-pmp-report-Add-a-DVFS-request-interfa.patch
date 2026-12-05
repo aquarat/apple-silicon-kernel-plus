@@ -35,7 +35,7 @@ Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
  create mode 100644 include/linux/soc/apple/pmp-report.h
 
 diff --git a/drivers/pmdomain/apple/pmp-report.c b/drivers/pmdomain/apple/pmp-report.c
-index 2d60a4a48..67b443508 100644
+index 2d60a4a..67b4435 100644
 --- a/drivers/pmdomain/apple/pmp-report.c
 +++ b/drivers/pmdomain/apple/pmp-report.c
 @@ -12,14 +12,24 @@
@@ -233,7 +233,7 @@ index 2d60a4a48..67b443508 100644
  
 diff --git a/include/linux/soc/apple/pmp-report.h b/include/linux/soc/apple/pmp-report.h
 new file mode 100644
-index 000000000..aba08e148
+index 0000000..aba08e1
 --- /dev/null
 +++ b/include/linux/soc/apple/pmp-report.h
 @@ -0,0 +1,49 @@
