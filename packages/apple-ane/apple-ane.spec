@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 Name:           apple-ane
 Version:        0.5.14.4
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
@@ -38,6 +38,10 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_usrsrc}/apple-ane-%{version}
 
 %changelog
+* Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.4-2
+- DKMS also builds for 16K Asahi 7.3.7 kernels (the kernel's 7.3.7
+  rebase carries 0070-0073 unchanged); the source is unchanged.
+
 * Fri Dec 04 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.4-1
 - Accept event backlogs up to each event line's FIFO depth instead of
   failing above 64; report why a completion failed.
