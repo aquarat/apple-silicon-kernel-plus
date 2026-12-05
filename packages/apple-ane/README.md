@@ -10,8 +10,8 @@ and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
 RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-sudo dkms add apple-ane/0.5.14.4
-sudo dkms install apple-ane/0.5.14.4 -k "$(uname -r)"
+sudo dkms add apple-ane/0.5.14.5
+sudo dkms install apple-ane/0.5.14.5 -k "$(uname -r)"
 sudo modprobe apple-ane enable=1
 ```
 
@@ -21,8 +21,15 @@ rejects an absent or incompatible tree. Do not substitute generic DART
 compatibles. Once enabled, the provider stays resident until the next
 boot. Its scoped sleep callbacks passed a platform PM test; unattended
 system sleep has not been qualified. Use a separate test boot.
-Remove the DKMS installation with `dkms remove apple-ane/0.5.14.4 --all`
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.5 --all`
 before removing the RPM. Run that on a boot where ANE is not in use.
+
+Optional (0.5.14.5): `perf_level=5` raises the engine's performance level
+while jobs arrive and releases it `perf_hold_ms` (default 50) after the
+last one. It needs a tree with kernel patch 0074 and a running PMP;
+otherwise `perf_state` reads `unavailable` and nothing changes. It is off
+by default because it costs more energy above idle per call; see the
+notes below for the measurements.
 
 See [the driver and qualification notes](../../docs/apple-ane.md) in the
 source repository. Source: Eileen Yoon's ANE driver via

@@ -53,7 +53,7 @@
 #define ANE_PMP_SLOT		4
 #define ANE_PMP_REPORT_ID	0xa
 
-#define ANE_PERF_HOLD_DEFAULT_MS	1000
+#define ANE_PERF_HOLD_DEFAULT_MS	50
 #define ANE_PERF_HOLD_MAX_MS		600000
 
 static unsigned int perf_level;
@@ -64,7 +64,7 @@ MODULE_PARM_DESC(perf_level,
 static unsigned int perf_hold_ms = ANE_PERF_HOLD_DEFAULT_MS;
 module_param(perf_hold_ms, uint, 0444);
 MODULE_PARM_DESC(perf_hold_ms,
-		 "Release the level this many ms after the last job (default 1000, at most 600000)");
+		 "Release the level this many ms after the last job (default 50, at most 600000)");
 
 static bool ane_perf_level_valid(unsigned int level)
 {
