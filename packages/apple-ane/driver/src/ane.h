@@ -15,6 +15,7 @@
 #include <drm/drm_mm.h>
 
 #include "ane_stats.h"
+#include "ane_perf.h"
 
 /* Quoted so this tree's copy wins over any stray one in the kernel
  * headers; the kernel include path is searched before ccflags. */
@@ -71,6 +72,9 @@ struct ane_device {
 	struct ane_stats_ring_entry *stats_slots;
 	uint32_t stats_ring_n;
 	struct dentry *stats_debugfs;
+
+	/* Busy-queue performance level (ane_perf.c). */
+	struct ane_perf perf;
 };
 
 struct ane_request {
