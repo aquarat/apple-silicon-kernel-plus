@@ -55,6 +55,8 @@
 
 #define ANE_PERF_HOLD_DEFAULT_MS	50
 #define ANE_PERF_HOLD_MAX_MS		600000
+#define ANE_PERF_FINI_TRIES		10
+#define ANE_PERF_FINI_WAIT_MS		50
 
 static unsigned int perf_level;
 module_param(perf_level, uint, 0444);
@@ -385,6 +387,22 @@ void ane_perf_fini(struct ane_device *ane)
 	cancel_delayed_work_sync(&p->release_work);
 	if (p->raised)
 		return;	/* wedged: keep everything until the restart */
+	/*
+	 * Nothing will retry a withdrawal once the driver is gone, and
+	 * pmp-report puts its last value back after system sleep. Give the
+	 * PMP a bounded chance to take it, then say plainly what is left.
+	 */
+	for (int i = 0; p->vote_stale && i < ANE_PERF_FINI_TRIES; i++) {
+		msleep(ANE_PERF_FINI_WAIT_MS);
+		mutex_lock(&ane->engine_lock);
+		if (apple_pmp_dvfs_ready(p->report))
+			ane_perf_withdraw(p);
+		mutex_unlock(&ane->engine_lock);
+	}
+	if (p->vote_stale)
+		dev_warn(ane->dev,
+			 "PMP not running: DVFS slot %u keeps its last request until restart\n",
+			 p->slot);
 	dev_pm_domain_detach(p->pd, false);
 	put_device(p->report);
 	p->pd = NULL;
