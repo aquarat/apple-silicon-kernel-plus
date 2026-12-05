@@ -31,9 +31,10 @@ apple-pmp-enable status
 | `apple-pmp-enable` | `/usr/sbin/apple-pmp-enable`: the commands, the trial |
 | `pmp-dtb` | `/usr/libexec/apple-pmp-enable/pmp-dtb`: the device tree fixup, validation and `boot.bin` reader |
 | `validated.txt` | `/usr/share/apple-pmp-enable/validated.txt`: the device trees it accepts |
+| `candidates.txt` | `/usr/share/apple-pmp-enable/candidates.txt`: newer kernels' trees that pass the checks but have not booted with the PMP; used only with `--candidate` |
 | `boot-safety/*.conf` | `/usr/share/apple-pmp-enable/boot-safety/`: drop-ins copied to `/etc/systemd` for a trial only |
 | `systemd/*` | `apple-pmp-trial.service`, `apple-pmp-deadman.{service,timer}`: enabled for a trial only |
-| `tests/` | `%check`: the 7.3.4 device trees (`tests/dtb/`) and a fake machine |
+| `tests/` | `%check`: the 7.3.4 device trees (`tests/dtb/`), the 7.3.7 ones (`tests/dtb-7.3.7/`) and a fake machine |
 
 Tests: `python3 -m unittest discover -s tests -v` in this directory
 (needs `dtc` and `gzip`).

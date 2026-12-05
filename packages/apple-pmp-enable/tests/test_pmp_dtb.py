@@ -23,7 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 TOOL = os.path.join(PKG, "pmp-dtb")
 VALIDATED = os.path.join(PKG, "validated.txt")
+CANDIDATES = os.path.join(PKG, "candidates.txt")
 KREL = "7.3.4-900.asahiwip.plus5.fc44.aarch64+16k"
+KREL737 = "7.3.7-900.asahiwip.plus2.fc44.aarch64+16k"
 
 # The patched trees that booted with the PMP: the M1 Pro's committed boot.bin
 # and the M1 Max's trial boot.bin hold exactly these bytes.
@@ -39,6 +41,31 @@ STOCK = {
 loader = importlib.machinery.SourceFileLoader("pmp_dtb", TOOL)
 pmp_dtb = importlib.util.module_from_spec(importlib.util.spec_from_loader("pmp_dtb", loader))
 loader.exec_module(pmp_dtb)
+
+
+# 7.3.7 (tests/dtb-7.3.7/): candidate trees, never booted with the PMP. The
+# patched digests are what `patch` must produce from them (candidates.txt).
+STOCK737 = {
+    "t6000-j314s": "011b5b3d4baa950cf76113515236d9640273939291276b59630bef6385b67e1a",
+    "t6001-j314c": "3c25cc934c0100d7317c3bf6be0638f3bb8bcf052d6ec3c818f52eb4c560939f",
+    "t6001-j375c": "fde1280d79bf0bf89ba2555bbd1b5ae3c83773abb60a8dd5834b07f081360f18",
+}
+PATCHED737 = {
+    "t6000-j314s": "402614fe63db6a9399f25e3a1be4d173c84b7665955b1462540f6b0f164385f1",
+    "t6001-j314c": "f2fb5e7ee28af6f03e850e1a98f646c7d47b7fd5b0969322b245e0dffb26a2ec",
+    "t6001-j375c": "67c8f0854f5de1f14e0e6fc653a4a4faf87439ec139f679d081f724b90f1ec71",
+}
+
+
+def unpack(srcdir, tmp):
+    out = {}
+    for f in sorted(os.listdir(srcdir)):
+        name = f[:-len(".dtb.xz")]
+        dst = os.path.join(tmp, name + ".dtb")
+        with lzma.open(os.path.join(srcdir, f)) as s, open(dst, "wb") as d:
+            d.write(s.read())
+        out[name] = dst
+    return out
 
 
 def sha(path):
@@ -234,6 +261,77 @@ class DtbTest(unittest.TestCase):
             self.assertEqual(r["kernel"], KREL)
             self.assertEqual(r["stock"], STOCK[r["board"]])
             self.assertEqual(len(r["patched"]), 64)
+
+
+class Dtb737Test(unittest.TestCase):
+    """The 7.3.7 plus2 trees: the fixup still equals the flag builds, and the
+    rows of candidates.txt are these trees."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="pmp-dtb-test737.")
+        cls.dtb = unpack(os.path.join(HERE, "dtb-7.3.7"), cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def out(self, name):
+        return os.path.join(self.tmp, "out-" + name)
+
+    def test_fixtures_are_the_candidate_stock_trees(self):
+        for b, s in STOCK737.items():
+            self.assertEqual(sha(self.dtb[b]), s, b)
+
+    def test_patch_matches_flag_build(self):
+        for b in STOCK737:
+            with self.subTest(b):
+                r = run("check", self.dtb[b], self.dtb[b + ".flag"])
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("CHECK PASS", r.stdout)
+
+    def test_candidates_list(self):
+        rows = pmp_dtb.read_validated(CANDIDATES)
+        self.assertEqual(sorted(r["board"] for r in rows), sorted(STOCK737))
+        for r in rows:
+            self.assertEqual(r["kernel"], KREL737)
+            self.assertEqual(r["stock"], STOCK737[r["board"]])
+            self.assertEqual(r["patched"], PATCHED737[r["board"]])
+        # A tree is never both a candidate and validated.
+        validated = {r["stock"] for r in pmp_dtb.read_validated(VALIDATED)}
+        self.assertFalse(validated & {r["stock"] for r in rows})
+
+    def test_patch_candidates(self):
+        for b in STOCK737:
+            with self.subTest(b):
+                o = self.out(b + ".dtb")
+                r = run("patch", "--validated", CANDIDATES, "--board", b, self.dtb[b], o)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("/aliases/pmp = /soc/pmp@28e700000", r.stdout)
+                for dev in ("dcp@", "msr@"):
+                    self.assertRegex(r.stdout, f"/soc/{dev}[0-9a-f]+: power-domains\\[0\\]")
+                self.assertNotIn("/soc/video-codec@", r.stdout)
+                self.assertNotIn("/soc/gpu@", r.stdout)
+                # The ANE keeps its PMGR domains and, on J314c, 0074's perf report.
+                self.assertNotIn("/soc/npu@", r.stdout)
+                self.assertNotIn("/soc/iommu@2858", r.stdout)
+                self.assertEqual(pmp_dtb.digest(o), PATCHED737[b])
+
+    def test_validated_list_refuses_them(self):
+        for b in ("t6000-j314s", "t6001-j314c"):
+            with self.subTest(b):
+                r = run("patch", "--validated", VALIDATED, self.dtb[b], self.out(b + "-v.dtb"))
+                self.assertEqual(r.returncode, 3)
+                self.assertIn(f"is not a validated {b} device tree", r.stderr)
+        r = run("patch", "--validated", VALIDATED, self.dtb["t6001-j375c"], self.out("j375c-v.dtb"))
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("not a validated board", r.stderr)
+
+    def test_unsupported_socs_still_refused(self):
+        for b in ("t6002-j375d", "t8112-j473"):
+            with self.subTest(b):
+                with self.assertRaises(pmp_dtb.Refused):
+                    pmp_dtb.patch_tree(self.dtb[b], self.out(b + "-raw.dtb"))
 
 
 if __name__ == "__main__":
