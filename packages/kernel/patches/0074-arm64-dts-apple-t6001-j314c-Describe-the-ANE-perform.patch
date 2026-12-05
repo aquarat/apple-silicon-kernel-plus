@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 17:45:32 +0000
+Subject: [PATCH] arm64: dts: apple: t6001-j314c: Describe the ANE
+ performance-level resources
+
+The engine runs at the level the boot loader left unless a level is
+requested. A request needs two resources the J314c tree does not give the
+engine yet:
+
+- the engine's clock-control window at 0x285868000 (16 KiB), named
+  "dvfs": clock control on/off and the level command;
+- the engine's PMP power-state report (report@a, pmp-ane-sys), named
+  "perf", so the PMP acts on the engine's DVFS request. It follows the
+  existing pattern of blocks that list their pmp-report entry in
+  power-domains, but it is not part of the engine's power-up sequence:
+  the driver holds it on only while it requests a level.
+
+Enable report@a on J314c, the board where the engine is enabled. It
+registers powered off, so nothing is reported until a driver asks.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/apple/t6001-j314c.dts | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/apple/t6001-j314c.dts b/arch/arm64/boot/dts/apple/t6001-j314c.dts
+index 29ffe5f..593f556 100644
+--- a/arch/arm64/boot/dts/apple/t6001-j314c.dts
++++ b/arch/arm64/boot/dts/apple/t6001-j314c.dts
+@@ -64,8 +64,22 @@
+ 	status = "okay";
+ };
+ 
++/*
++ * Performance-level resources, used only while the driver requests a level:
++ * the engine's clock-control window ("dvfs") and its PMP power-state report
++ * ("perf", not part of the engine's own power sequence).
++ */
+ &ane {
++	reg = <0x2 0x85c04000 0x0 0x24000>, <0x2 0x85868000 0x0 0x4000>;
++	reg-names = "engine", "dvfs";
+ 	iommus = <&ane_dart0 0>, <&ane_dart1 0>, <&ane_dart2 0>, <&ane_dart1 15>;
++	power-domains = <&ps_ane_sys_cpu>, <&ps_ane_set1>, <&ps_ane_set2>,
++			<&ps_ane_set3>, <&ps_ane_set4>, <&pmp_report_ane_sys>;
++	power-domain-names = "sys-cpu", "set1", "set2", "set3", "set4", "perf";
++	status = "okay";
++};
++
++&pmp_report_ane_sys {
+ 	status = "okay";
+ };
+
