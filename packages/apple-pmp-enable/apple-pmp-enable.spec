@@ -4,7 +4,7 @@
 # trial boot (docs/pmp-enable.md). Installing it changes nothing.
 
 Name:           apple-pmp-enable
-Version:        1.0
+Version:        1.1
 Release:        1%{?dist}
 Summary:        Opt-in: turn on the power management coprocessor of M1 Pro/Max Macs
 License:        GPL-2.0-only
@@ -60,6 +60,7 @@ Installing the package does nothing: run `apple-pmp-enable check`, then
 install -Dpm0755 apple-pmp-enable %{buildroot}%{_sbindir}/apple-pmp-enable
 install -Dpm0755 pmp-dtb %{buildroot}%{_libexecdir}/%{name}/pmp-dtb
 install -Dpm0644 validated.txt %{buildroot}%{_datadir}/%{name}/validated.txt
+install -Dpm0644 candidates.txt %{buildroot}%{_datadir}/%{name}/candidates.txt
 for f in boot-safety/*.conf; do
     install -Dpm0644 "$f" %{buildroot}%{_datadir}/%{name}/"$f"
 done
@@ -91,6 +92,14 @@ fi
 %dir %attr(0700,root,root) %{_sharedstatedir}/%{name}
 
 %changelog
+* Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 1.1-1
+- Candidate trees (candidates.txt): the 7.3.7-900.asahiwip.plus1 trees of
+  t6000-j314s, t6001-j314c and t6001-j375c pass the checks against flag
+  builds but have not booted with the PMP; check/enable --candidate accept
+  them for the boot that validates them. Nothing else changes: without
+  --candidate only validated.txt counts.
+- Tests: the 7.3.7 trees and their flag builds (tests/dtb-7.3.7/).
+
 * Thu Nov 19 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 1.0-1
 - First package: the PMP device tree fixup for t6000-j314s and t6001-j314c
   on kernel 7.3.4-900.asahiwip.plus5, with a self-reverting trial boot.
