@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | package | `apple-pmp-enable` ([packages/apple-pmp-enable](../packages/apple-pmp-enable)), opt-in |
-| needs | this project's kernel `7.3.4-900.asahiwip.plus5` (patches 0030-0037), GRUB, `update-m1n1` |
-| boards | 14" MacBook Pro with M1 Pro (`t6000-j314s`) or M1 Max (`t6001-j314c`); everything else is refused |
+| needs | this project's kernel `7.3.4-900.asahiwip.plus5` (patches 0030-0037), GRUB, `update-m1n1`; the 7.3.7 `plus2` trees are [candidates](#candidate-trees) |
+| boards | validated: 14" MacBook Pro with M1 Pro (`t6000-j314s`) or M1 Max (`t6001-j314c`); `--candidate` also accepts the listed `plus2` trees for both laptops and the M1 Max Mac Studio (`t6001-j375c`) |
 | related | [pmp-fabric-dram-requests.md](pmp-fabric-dram-requests.md), [pmp-gpu-report.md](pmp-gpu-report.md), [benchmarks.md](benchmarks.md#power-management-pmp) |
 | pull request | #24 |
 
@@ -214,11 +214,53 @@ Not listed:
 | `t6000-j316s`, `t6001-j316c` (16" MacBook Pro), `t6001-j375c` (Mac Studio, M1 Max) | `check` passes on 7.3.4 `plus5`, but the PMP has not been booted on them. One boot with the fixup (as above, with someone able to reach macOS recovery) would validate them. |
 | `t6002-j375d` (Mac Studio, M1 Ultra) | the 7.3.4 source's own `APPLE_USE_PMP` build does not compile (die 1's MSR scalers reference report entries that do not exist); `pmp-dtb` handles one `/soc` only; die 1 has no report entries for its encoders; the PMP has never run on a two-die machine. The kernel side (0045-0049: CPU requests for both dies, the GPU report) is there but untested |
 | `t8112` (M2) | the PMP firmware crashed about 80 ms in with the neural engine's power domain off (7.3.4's tree now keeps it on while the PMP runs, which a test here checks), and the encoder was slower with the PMP; 7.3.4 moves the MSR scaler and the GPU there too, which the fixup does not cover (`check` fails); no CPU request levels yet |
+| `t8103` (M1) | an older PMP without Linux support |
+| t602x and later | not tried |
 
 What adding t6002 or t8112 would take is listed in
 [pmp-t6002-t8112.md](pmp-t6002-t8112.md#apple-pmp-enable-on-t6002-and-t8112).
-| `t8103` (M1) | an older PMP without Linux support |
-| t602x and later | not tried |
+On 7.3.7 the t6002 flag build still fails the same way. The t8112 flag build
+compiles; a `MOVED` entry of `dcp@`, `display-pipe@`, `gpu@`, `isp@` and
+`msr@` would pass `check` against it, but t8112 stays unsupported for the
+reasons above.
+
+### Candidate trees
+
+`candidates.txt` has the same columns as `validated.txt`. Its rows are stock
+trees of a newer kernel that pass `check` against a flag build of the same
+source, but have not yet booted with the PMP (step 3 below). Without
+`--candidate`, `check` and `enable` refuse such a tree and name the option.
+With it, they accept the row, print that the tree is a candidate, and
+record it in the state (`status` shows it).
+
+`--candidate` is for the boot that validates the row, by someone who can
+reach macOS recovery. A commit on a candidate tree ends with a reminder to
+record the result. After that boot passes, the row moves to
+`validated.txt` and its tree from `tests/dtb-<kernel>/` is covered as a
+validated one.
+
+| board | stock tree (7.3.7 `plus2`) | patched digest | `check` against the flag build |
+|---|---|---|---|
+| `t6000-j314s` | `011b5b3d4baa950c…` | `402614fe63db6a93…` | PASS (5 devices moved, 218 `power-domains` properties) |
+| `t6001-j314c` | `3c25cc934c0100d7…` | `f2fb5e7ee28af6f0…` | PASS (6 moved, 254) |
+| `t6001-j375c` | `fde1280d79bf0bf8…` | `67c8f0854f5de1f1…` | PASS (6 moved, 256) |
+
+What changed in these trees since 7.3.4, as far as the fixup is concerned:
+nothing. `MOVED` is the same, and the same devices move: the display
+controllers, the ISP and the MSR scalers. The MSR nodes gained
+`power-domain-names`; the MSR driver does not look them up. On `t6001-j314c`,
+patch 0074 adds a `dvfs` register window and a sixth ANE domain, `perf`,
+which already points to the enabled PMP `report@a` in the stock tree. The
+five power-up domains still point to PMGR. Both the fixup and the flag build
+preserve all six targets and both register windows.
+`t6000-j316s` and `t6001-j316c` pass `check` on
+7.3.7 too, but are not listed: there is no machine to validate them on.
+
+The candidate stock trees rebuilt from the prepared `plus2` source with the
+recipe below match the DTBs in the `kernel-16k-core` RPM byte for byte.
+Before a validation boot, compare the installed
+`/usr/lib/modules/<kernel>/dtb/apple/<board>.dtb` with the row; `check`
+refuses any difference anyway.
 
 ### Adding a kernel or a board (maintainers)
 
@@ -248,13 +290,13 @@ is now `video-codec@`).
 2. Read the source's `#ifdef APPLE_USE_PMP` blocks; if a new device moved,
    add its node name to `MOVED`. Then
    `pmp-dtb check <board>.stock.dtb <board>.flag.dtb` must say `PASS`.
-3. Boot it: the patched tree in a stage 2 that differs from the working one
-   only in that tree, as a one-shot (on a laptop, `apple-pmp-enable enable`
-   with a temporary row is exactly that), with a way to reach macOS
-   recovery. Check `apple-pmp-enable verify`, the display, the camera, video
+3. Add the row to `candidates.txt` and the trees to `tests/dtb-<kernel>/`.
+   Boot it: the patched tree in a stage 2 that differs from the working one
+   only in that tree, as a one-shot (on a laptop, `apple-pmp-enable enable
+   --candidate` is exactly that), with a way to reach macOS recovery. Check `apple-pmp-enable verify`, the display, the camera, video
    decoding, and the bandwidth figures.
-4. Add the row (`sha256sum` of the stock tree, `pmp-dtb digest` of the
-   patched one), the tree to `tests/dtb/`, and the result to this document.
+4. Move the row (`sha256sum` of the stock tree, `pmp-dtb digest` of the
+   patched one) to `validated.txt`, and add the result to this document.
 
 ## Design and alternatives
 
@@ -295,6 +337,10 @@ is now `video-codec@`).
   an already patched tree and a mismatched digest are refused; `boot.bin`
   parsing; and that the t8112 tree keeps the neural engine's domain on
   while the PMP's is (a precondition for any future t8112 row).
+- The same file, with the 7.3.7 `plus2` trees (`tests/dtb-7.3.7/`): they
+  pass `check` against their flag builds; the rows of `candidates.txt`
+  are these trees and their patched digests; `validated.txt` refuses
+  them; t6002 and t8112 stay refused.
 - `tests/test_trial.py`: the whole trial on a fake machine (a directory
   with an EFI partition, boot entries, `/proc` and `/sys` files and
   stand-ins for grubby, grub2-editenv, systemctl and journalctl): check and
@@ -306,7 +352,9 @@ is now `video-codec@`).
   fails on the ESP keeps `module_blacklist=pmp` and retries at the next
   boot; state-file writes that fail (the dead-man still restarts the trial
   boot); an existing `boot.bin.pre-pmp` kept as `.bak-DATE`; and the
-  refusals.
+  refusals. On a fake 7.3.7 machine: a candidate tree is refused without
+  `--candidate` and goes through the trial and commit with it, and a
+  candidate row of another kernel is refused.
 - The package's `%check` runs both; CI runs them, shellcheck and rpmlint.
 - On hardware: the package itself has not run `enable` on a machine. The
   patched trees are byte-identical to the two that booted, and the trial
