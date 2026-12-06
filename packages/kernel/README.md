@@ -3,7 +3,7 @@
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
 `asahi-wip` branch (Linux 7.3.7, commit 5d06d9e81445), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.7-900.asahiwip.plus1 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.7-900.asahiwip.plus2 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -66,6 +66,7 @@ commit (docs/maintainer-guide.md).
 |---|---|---|
 | 0001 | KVM: handle Apple's PAuth virtualization state (a random VM key per VM, APSTS, and per-vCPU APCTL, KERNKEYLO/HI exposed to user space). Needed by macOS guests on QEMU's `vmapple` machine. Only acts on M1 and M2 CPUs, under VHE on bare metal | always on |
 | 0002 | KVM: decode and emulate MMIO loads/stores that fault without an instruction syndrome (XNU's pre-indexed store to the GIC) | **on**; `kvm.emulate_nisv_ldst=0` turns it off |
+| 0005 | `apple_wdt`: start the hardware watchdog at probe, so the watchdog core feeds it until user space opens it and a kernel hang resets the machine within 30 s ([docs/apple-watchdog-arm-at-boot.md](../../docs/apple-watchdog-arm-at-boot.md)). From `plus2` | **off**; `apple_wdt.arm_at_boot=1` turns it on for a boot |
 
 0001 and 0002 are this project's own work. 0001 is an independent
 implementation of what Anees Iqbal first showed macOS guests need (see
@@ -375,12 +376,15 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   `apple-msr` package does not bind there by default
   ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
 
-### Neural Engine resources and scoped DARTs, patches 0070–0073
+### Neural Engine resources and scoped DARTs, patches 0070–0074
 
 0070 describes disabled resources; 0071 enables the verified J314c board
 layout in the base DTB. 0072 adds a separate explicit-load DART provider:
 the generic DART driver cannot match these banks. 0073 saves and restores
-the four owned streams across the device PM phases. Enabling the DKMS client
+the four owned streams across the device PM phases. 0074 (from `plus2`) adds
+the engine's clock-control window and PMP report entry to the J314c tree, for
+apple-ane's optional busy-queue level; that tree needs apple-ane 0.5.14.5 or
+later (older drivers refuse its sixth power domain). Enabling the DKMS client
 requires a matching live bootloader DT. See [qualification and limitations](../../docs/apple-ane.md).
 
 ## Thunderbolt in this kernel

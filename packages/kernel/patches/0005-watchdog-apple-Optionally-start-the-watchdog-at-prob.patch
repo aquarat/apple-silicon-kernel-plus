@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 09:06:10 +0000
+Subject: [PATCH] watchdog: apple: Optionally start the watchdog at probe
+
+A kernel that hangs while booting, before user space opens the watchdog,
+is reset only if the boot loader happened to leave the hardware watchdog
+running. Nothing in the kernel starts it, and these SoCs have no
+hard-lockup detector (no NMI), so a hard hang stays hung. A boot that is
+meant to fall back to another kernel on its own needs a reset it can rely
+on.
+
+Add arm_at_boot, off by default; apple_wdt.arm_at_boot=1 on the kernel
+command line sets it for one boot. With it set, probe starts watchdog 1
+(the one that resets the machine normally) if it is not running, and sets
+WDOG_HW_RUNNING. If the boot loader left it running, the driver already
+sets that bit and probe changes nothing. Either way it logs one line,
+"arm_at_boot: started" or "arm_at_boot: already running at probe", with
+the timeout. Without the parameter the driver behaves exactly as before.
+
+What happens then is the watchdog core's handling of a watchdog that is
+running before user space takes it over (drivers/watchdog/watchdog_dev.c):
+
+- The timeout is the driver's default, 30 s (APPLE_WDT_TIMEOUT_DEFAULT;
+  no device tree sets timeout-sec). The counter runs from the 24 MHz
+  reference clock, so the longest timeout the hardware takes is
+  U32_MAX / 24 MHz, 178 s (max_hw_heartbeat_ms).
+- Registration sees WDOG_HW_RUNNING, takes a reference on the module (so
+  it cannot be unloaded) and, with handle_boot_enabled (the default,
+  CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y), pings it at once and then every
+  15 s from the watchdog kthread. A boot that keeps running is never
+  reset.
+- If the kernel stops running (a panic without panic=N, a hard lockup,
+  anything that stops the watchdog kthread), the pings stop and the
+  machine resets within 30 s, 15-30 s after the last ping. A panic with
+  panic=N restarts after N seconds through the restart handler as before.
+- A hang in user space before the watchdog is opened is not caught on its
+  own: the kernel keeps feeding the watchdog. watchdog.open_timeout=N
+  covers that: N seconds after the watchdog registered, if nothing has
+  opened it, the core stops feeding it and the machine resets about N
+  seconds after registration. Use it only on a boot where something
+  (systemd's RuntimeWatchdogSec=) opens the watchdog, or it resets a
+  healthy boot too.
+- Once user space opens /dev/watchdog0 (systemd with RuntimeWatchdogSec=
+  set), the core stops feeding it and user space keeps it alive, as with
+  any running watchdog; a timeout above 178 s is extended by the core. A
+  close with the magic character stops the hardware. If nothing ever
+  opens it (RuntimeWatchdogSec= unset or off, no open_timeout), the core
+  feeds it for the whole uptime, so a later kernel hang still resets.
+- The driver stops the watchdog across system sleep and starts it again
+  on resume, as before. If registration fails, probe stops a watchdog it
+  started itself, since nothing would feed it.
+- Do not combine it with watchdog.handle_boot_enabled=0: then nothing
+  feeds the watchdog until user space opens it, and a boot that takes
+  longer than 30 s to get there is reset.
+
+Coverage starts when the driver probes (it is a module; Fedora's
+initramfs carries it), not when the kernel starts. Before that, a hang
+relies on the boot loader's watchdog, if any, and on panic=N.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/watchdog/apple_wdt.c | 33 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/watchdog/apple_wdt.c b/drivers/watchdog/apple_wdt.c
+index f53395329..1b6838714 100644
+--- a/drivers/watchdog/apple_wdt.c
++++ b/drivers/watchdog/apple_wdt.c
+@@ -154,12 +154,25 @@ static const struct watchdog_info apple_wdt_info = {
+ 	.options = WDIOF_MAGICCLOSE | WDIOF_KEEPALIVEPING | WDIOF_SETTIMEOUT,
+ };
+ 
++/*
++ * Opt-in boot coverage. When set, probe starts the watchdog if the boot
++ * loader did not leave it running and marks it running, so the watchdog
++ * core feeds it until user space opens the device (handle_boot_enabled).
++ * A kernel that stops running then resets within the timeout.
++ */
++static bool arm_at_boot;
++module_param(arm_at_boot, bool, 0444);
++MODULE_PARM_DESC(arm_at_boot,
++		 "Start the watchdog at probe; the watchdog core feeds it until user space opens it (default=0)");
++
+ static int apple_wdt_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct apple_wdt *wdt;
+ 	struct clk *clk;
++	bool armed = false;
+ 	u32 wdt_ctrl;
++	int ret;
+ 
+ 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
+ 	if (!wdt)
+@@ -189,10 +202,28 @@ static int apple_wdt_probe(struct platform_device *pdev)
+ 
+ 	watchdog_init_timeout(&wdt->wdd, 0, dev);
+ 	apple_wdt_set_timeout(&wdt->wdd, wdt->wdd.timeout);
++	if (arm_at_boot && !watchdog_hw_running(&wdt->wdd)) {
++		apple_wdt_start(&wdt->wdd);
++		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
++		armed = true;
++	}
+ 	watchdog_stop_on_unregister(&wdt->wdd);
+ 	watchdog_set_restart_priority(&wdt->wdd, 128);
+ 
+-	return devm_watchdog_register_device(dev, &wdt->wdd);
++	ret = devm_watchdog_register_device(dev, &wdt->wdd);
++	if (ret) {
++		/* Nothing would feed a watchdog this probe started. */
++		if (armed)
++			apple_wdt_stop(&wdt->wdd);
++		return ret;
++	}
++
++	if (arm_at_boot)
++		dev_info(dev, "arm_at_boot: %s, %us timeout\n",
++			 armed ? "started" : "already running at probe",
++			 wdt->wdd.timeout);
++
++	return 0;
+ }
+ 
+ static int apple_wdt_resume(struct device *dev)

@@ -22,7 +22,7 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.7 `plus1`; what the rebase from 7.3.4
+The current patch set is that of 7.3.7 `plus2` (`plus1` and the watchdog patch 0005); what the rebase from 7.3.4
 changed (pins, release ordering, the dropped 0040, configs, checks) is in
 [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md), and the one from 7.3.1
 (the dropped 0003, tests) in [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md).
@@ -33,6 +33,7 @@ changed (pins, release ordering, the dropped 0040, configs, checks) is in
 | `0002-KVM-arm64-emulate-MMIO-ldst-without-ISV.patch` | KVM: MMIO loads/stores without a syndrome | [kvm-mmio-without-isv.md](kvm-mmio-without-isv.md) |
 | `0003-net-atlantic-AQC113-Enable-list-filters-relative-to-.patch` (**retired** in 7.3.4 `plus5`, #21: the 7.3.4 tree fixes it upstream) | atlantic: AQC113 list filters | [atlantic-aqc113-list-filters.md](atlantic-aqc113-list-filters.md) |
 | `0004-drm-asahi-Drain-deferred-GPUVM-BOs-when-a-kernel-map.patch` (branch `kernel-7.2` only) | drm/asahi: kernel-VM BO leak | [asahi-gpu-kernel-vm-bo-drain.md](asahi-gpu-kernel-vm-bo-drain.md) |
+| `0005-watchdog-apple-Optionally-start-the-watchdog-at-prob.patch` | apple_wdt: start the watchdog at probe (`apple_wdt.arm_at_boot=1`, off by default) | [apple-watchdog-arm-at-boot.md](apple-watchdog-arm-at-boot.md) |
 | `0010-dt-bindings-pci-Add-Apple-T600x-tunnelled-PCIe-contr.patch` | tunnelled PCIe (APCIEC): binding | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
 | `0011-PCI-apple-Add-driver-for-the-T600x-tunnelled-PCIe-co.patch` | APCIEC: driver | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
 | `0012-arm64-dts-apple-t600x-Add-tunnelled-PCIe-controllers.patch` | APCIEC: SoC nodes | [thunderbolt-pcie-apciec.md](thunderbolt-pcie-apciec.md) |
@@ -73,7 +74,7 @@ changed (pins, release ordering, the dropped 0040, configs, checks) is in
 | `0056-soc-apple-cpu-memvote-Let-user-space-mark-tasks-and-.patch` | PMP: user-space hints (`hint=1`) | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
 | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` | PMP: fabric/DRAM power in the energy model (`em=1`) | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
 | `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` | PMP: measured timing, E-cluster handling and power defaults | [pmp-memdemand.md](pmp-memdemand.md#measured-pmp-behaviour-0058) |
-| `0070`–`0073` | H13 resources, J314c stream assignments, explicit-load DART provider and scoped sleep callbacks | [apple-ane.md](apple-ane.md), [DT sources](ane-device-tree.md) |
+| `0070`–`0074` | H13 resources, J314c stream assignments, explicit-load DART provider and scoped sleep callbacks; the J314c performance-level resources (0074, needs apple-ane 0.5.14.5 or later) | [apple-ane.md](apple-ane.md), [DT sources](ane-device-tree.md) |
 | `0080-arm64-dts-apple-t600x-Fix-the-MSR-interrupt-numbers.patch` | t600x device trees: the MSR scaler's interrupts (off by 100) | [apple-msr.md](apple-msr.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
