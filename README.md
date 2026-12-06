@@ -62,7 +62,7 @@ step.
 
 ## The kernel
 
-`7.3.7-900.asahiwip.plus1`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.7-900.asahiwip.plus2`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
 built from the Asahi Linux tree's `asahi-wip` branch at `5d06d9e81445`
 (Linux 7.3.7), plus:
@@ -72,6 +72,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `5d06d9e81445`
 | Thunderbolt/USB4 | (Asahi tree) | the host driver, built as modules; USB3 tunnels and XDomain; no DisplayPort tunnels | [packages/kernel](packages/kernel/README.md#thunderbolt-in-this-kernel) |
 | NVMe in Thunderbolt enclosures | 0010-0015 | `pcie-apple-apciec`: PCIe tunnels on M1 Pro/Max/Ultra and the M1 Mac mini | [thunderbolt-pcie-apciec.md](docs/thunderbolt-pcie-apciec.md) |
 | Thunderbolt networking | 0020-0027 | flow control, coherent DMA, a lost wakeup, an Rx page pool, per-machine UIDs, forwarding TSO packets across a bridge, TSO with a lowered MSS: about 3 to 21 Gb/s | [thunderbolt-net.md](docs/thunderbolt-net.md), [thunderbolt-net-tso-forwarding.md](docs/thunderbolt-net-tso-forwarding.md) |
+| boot watchdog (opt-in) | 0005 | `apple_wdt.arm_at_boot=1` starts the hardware watchdog when the driver loads; the kernel feeds it until user space takes it over, so a hang resets the machine within 30 s (off by default) | [apple-watchdog-arm-at-boot.md](docs/apple-watchdog-arm-at-boot.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
 | power management (PMP) | 0030-0037, 0045-0058 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); more request policies (tested on M1 Max; task experimental) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
@@ -210,8 +211,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.7-900.asahiwip.plus1.fc44` (`uname -r`:
-`7.3.7-900.asahiwip.plus1.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.7-900.asahiwip.plus2.fc44` (`uname -r`:
+`7.3.7-900.asahiwip.plus2.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history
