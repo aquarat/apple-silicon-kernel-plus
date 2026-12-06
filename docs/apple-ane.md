@@ -29,8 +29,10 @@ Use a recoverable J314c boot with a matching stage-2 tree, a 16 KiB-page
 kernel including 0070–0073, and matching kernel-devel. Install `apple-ane`
 and follow the [DKMS steps](../packages/apple-ane/README.md). DKMS builds
 it for 16K 7.3.4 and 7.3.7 kernels only (`BUILD_EXCLUSIVE_KERNEL`); 7.3.7
-was added with the kernel's 7.3.7 rebase (0.5.14.4-2), compile-tested and
-not yet run on hardware ([kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md)).
+was added with the kernel's 7.3.7 rebase (0.5.14.4-2,
+[kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md)) and has since run on
+J314c with the `plus1` and `plus2` kernels
+([what was tested](apple-ane-performance.md#what-was-tested-on-which-machine)).
 Check the
 **live** tree first, e.g. under `/sys/firmware/devicetree/base/soc`:
 `npu@285c04000` must be available and the three `iommu@2858…` nodes must
