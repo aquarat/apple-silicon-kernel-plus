@@ -1,0 +1,8 @@
+run,driver,program,load,level,duration_s,calls,failures,first_failure_call,largest_queue_line0,largest_queue_line1
+limit64-noload,limit 64,event per task,none,boot,107.6,1269,1,1269,64,95
+limit64-contention,limit 64,event per task,CPU-bound process on the polling CPU,boot,,1,1,1,64,113
+drain-contention,lab: drain instead of failing,event per task,CPU-bound process on the polling CPU,boot,300,3501,0,,64,2048
+programfix-contention,limit 64,terminal event only,CPU-bound process on the polling CPU,boot,300,3509,0,,1,1
+soak-driverfix,limit = line depth,event per task,none,boot,3600,42423,0,,,112
+soak-programfix,limit 64,terminal event only,none,boot,3600,42430,0,,1,1
+soak-driverfix-level5,limit = line depth,event per task,none,level 5,900,26991,0,,,175

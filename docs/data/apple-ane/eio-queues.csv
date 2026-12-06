@@ -1,0 +1,9 @@
+case,line0,line1
+hardware queue depth,64,2048
+driver limit before the fix,64,64
+driver limit after the fix,64,2048
+events requested per call (2339-task program),2339,2339
+events requested per call (terminal event only),1,1
+first poll delayed 20 ms (lab),14,13
+first poll delayed 50 ms (lab),64,310
+first poll after the job ended (lab),64,2048
