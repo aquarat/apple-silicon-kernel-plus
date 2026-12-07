@@ -490,8 +490,24 @@ static ssize_t wedged_show(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RO(wedged);
 
+/* Expose the qualification check, never the contents or a write interface. */
+static ssize_t scratch_intact_show(struct device *dev, struct device_attribute *attr,
+				   char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+	bool intact;
+
+	mutex_lock(&ane->engine_lock);
+	intact = !ane->removed && ane->scratch_page &&
+		 !memchr_inv(page_address(ane->scratch_page), 0, PAGE_SIZE);
+	mutex_unlock(&ane->engine_lock);
+	return sysfs_emit(buf, "%u\n", intact);
+}
+static DEVICE_ATTR_RO(scratch_intact);
+
 static struct attribute *ane_dev_attrs[] = {
 	&dev_attr_wedged.attr,
+	&dev_attr_scratch_intact.attr,
 	NULL,
 };
 
@@ -905,18 +921,27 @@ static int ane_attach_genpd(struct ane_device *ane)
 	return 0;
 }
 
-/* This lab port supports only engine 0 of T6001. Validate the resources
- * before attaching suppliers or touching hardware. */
+/* H13 engine 0. Validate the board and suppliers before touching hardware. */
 static const struct of_device_id ane_of_match[] = {
+	{ .compatible = "apple,t6000-ane" },
 	{ .compatible = "apple,t6001-ane" },
 	{}
 };
 
+static bool ane_supported_board(void)
+{
+	return of_machine_is_compatible("apple,t6001") ||
+	       (of_machine_is_compatible("apple,j314s") &&
+		of_machine_is_compatible("apple,t6000"));
+}
+
 static int ane_validate_darts(struct device_node *np)
 {
 	int count = of_count_phandle_with_args(np, "iommus", "#iommu-cells");
+	const bool pro = of_machine_is_compatible("apple,j314s");
+	const char *dart = pro ? "apple,t6000-ane-dart" : "apple,t6001-ane-dart";
 
-	if (count != 4)
+	if (count != 4 || !of_device_is_compatible(np, pro ? "apple,t6000-ane" : "apple,t6001-ane"))
 		return -EINVAL;
 	for (int i = 0; i < count; i++) {
 		u64 base = 0x285800000ULL + (i == 3 ? 1 : i) * 0x10000;
@@ -932,7 +957,7 @@ static int ane_validate_darts(struct device_node *np)
 		err = of_address_to_resource(provider.np, 0, &reg);
 		if (!err)
 			err = of_property_read_u32(provider.np, "apple,owned-stream-mask", &mask);
-		if (!err && (!of_device_is_compatible(provider.np, "apple,t6001-ane-dart") ||
+		if (!err && (!of_device_is_compatible(provider.np, dart) ||
 			     of_property_count_strings(provider.np, "compatible") != 1 ||
 			     mask != (base == 0x285810000ULL ? BIT(0) | BIT(15) : BIT(0)) ||
 			     !of_device_is_available(provider.np) || provider.args_count != 1 ||
@@ -982,7 +1007,7 @@ static int ane_platform_probe(struct platform_device *pdev)
 	struct drm_device *drm;
 	int domains, err;
 
-	if (!of_machine_is_compatible("apple,t6001") || PAGE_SIZE != SZ_16K)
+	if (!ane_supported_board() || PAGE_SIZE != SZ_16K)
 		return -ENODEV;
 	engine = platform_get_resource_byname(pdev, IORESOURCE_MEM, "engine");
 	domains = of_count_phandle_with_args(np, "power-domains", "#power-domain-cells");
@@ -1194,14 +1219,14 @@ static struct platform_driver ane_platform_driver = {
 
 static bool enable;
 module_param(enable, bool, 0400);
-MODULE_PARM_DESC(enable, "Enable the T6001 ANE on a supported device tree (default false)");
+MODULE_PARM_DESC(enable, "Enable the H13 ANE on a supported device tree (default false)");
 
 static int __init ane_init(void)
 {
 	struct device_node *np;
 	int err;
 
-	if (!enable || !of_machine_is_compatible("apple,t6001") || PAGE_SIZE != SZ_16K)
+	if (!enable || !ane_supported_board() || PAGE_SIZE != SZ_16K)
 		return -ENODEV;
 	np = of_find_matching_node(NULL, ane_of_match);
 	if (!np)

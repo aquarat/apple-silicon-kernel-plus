@@ -1,0 +1,11 @@
+[Unit]
+Description=Enable the H13 Neural Engine on the opted-in M1 Pro boot
+ConditionKernelCommandLine=apple_ane.j314s=active
+ConditionPathExists=/sys/firmware/devicetree/base/soc/npu@285c04000
+After=dkms.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe apple-ane enable=1
+ExecStartPost=/usr/bin/test -c /dev/accel/accel0
