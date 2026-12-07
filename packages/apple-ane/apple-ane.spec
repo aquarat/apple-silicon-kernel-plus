@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.5
+Version:        0.5.14.6
 Release:        1%{?dist}
-Summary:        Opt-in M1 Max Neural Engine driver (DKMS source)
+Summary:        Opt-in M1 Pro and Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
 Source0:        %{name}-%{version}.tar.xz
@@ -14,7 +14,7 @@ Requires:       gcc
 Recommends:     kernel-16k-devel
 
 %description
-Source-only package for the first Neural Engine on M1 Max. Build for
+Source-only package for the first Neural Engine on M1 Pro and Max. Build for
 an explicit kernel with DKMS. Installation does not register, build
 or load a module or change any boot files.
 
@@ -30,14 +30,19 @@ install -d "$src"
 cp -a driver/. "$src/"
 chmod -R u=rwX,go=rX "$src"
 install -pm0644 dkms.conf "$src/"
+install -Dpm0644 apple-ane-j314s.service %{buildroot}%{_unitdir}/apple-ane-j314s.service
 cp -p driver/LICENSE LICENSE.omarchy-ane
 
 %files
 %doc README.md
 %license LICENSE LICENSE.omarchy-ane LICENSING.md
 %{_usrsrc}/apple-ane-%{version}
+%{_unitdir}/apple-ane-j314s.service
 
 %changelog
+* Mon Dec 07 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.6-1
+- Admit the boot-level J314s engine with the T6000 three-bank DART topology.
+
 * Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.5-1
 - Optional busy-queue performance level (perf_level, default off): raise
   the engine's level while jobs arrive, release it perf_hold_ms (50) after

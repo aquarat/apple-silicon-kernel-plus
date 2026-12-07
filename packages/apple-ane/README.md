@@ -1,27 +1,38 @@
-# apple-ane: M1 Max H13 accelerator (DKMS sources)
+# apple-ane: M1 Pro and Max H13 accelerator (DKMS sources)
 
 This is an explicit-load driver for a trusted, privileged client on a
-16 KiB-page T6001 kernel. The board enabled in the base DT is J314c.
+16 KiB-page kernel. J314c uses its base DT; J314s uses an opt-in early overlay.
 Installing this package does not change a boot image, register a DKMS
-module, load a driver, or add a service. No firmware or models are included.
+module, load a driver, or enable a service. No firmware or models are included.
 
 Build the source and binary RPM using `scripts/make-srpm.sh apple-ane OUT`
 and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
 RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-sudo dkms add apple-ane/0.5.14.5
-sudo dkms install apple-ane/0.5.14.5 -k "$(uname -r)"
+sudo dkms add apple-ane/0.5.14.6
+sudo dkms install apple-ane/0.5.14.6 -k "$(uname -r)"
 sudo modprobe apple-ane enable=1
 ```
 
-The kernel must contain patches 0070–0073, `CONFIG_APPLE_DART_ANE=m`,
+On J314s add `apple_ane.j314s=active` **only to the selected boot entry**.
+Kernel patch 0075 checks the board, SoC, power-manager range and existing
+resources before adding the engine and its suppliers to a private copy of
+the firmware tree. This preserves the ESP and leaves the PMP report and
+performance levels alone. For automatic explicit load on that entry also add
+`systemd.wants=apple-ane-j314s.service`. Keep a known-working entry without
+these arguments. The driver validates the owned streams again at acquisition.
+For a read-only post-submit health check, `device/scratch_intact` below
+`/sys/class/accel/accel0` returns `1` while the private 16 KiB SID-15 page
+remains zero, or `0` if changed or unavailable. No page contents are exposed.
+
+On J314c the kernel must contain patches 0070–0073, `CONFIG_APPLE_DART_ANE=m`,
 and have received the matching DT **from the bootloader**. The module
 rejects an absent or incompatible tree. Do not substitute generic DART
 compatibles. Once enabled, the provider stays resident until the next
 boot. Its scoped sleep callbacks passed a platform PM test; unattended
 system sleep has not been qualified. Use a separate test boot.
-Remove the DKMS installation with `dkms remove apple-ane/0.5.14.5 --all`
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.6 --all`
 before removing the RPM. Run that on a boot where ANE is not in use.
 
 Optional (0.5.14.5): `perf_level=5` raises the engine's performance level

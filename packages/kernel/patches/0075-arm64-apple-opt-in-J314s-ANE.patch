@@ -1,0 +1,365 @@
+Subject: [PATCH] arm64: apple: opt in to the J314s H13 engine without replacing the firmware DT
+
+Keep the firmware PMP tree intact; apply only to an exact, nonconflicting
+J314s tree at unflatten and leave registration to the explicit-load H13
+client. Validate the three-bank idle handoff before acquiring streams.
+
+Assisted-by: OpenAI:gpt-6.2-astra
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+diff --git a/drivers/of/fdt.c b/drivers/of/fdt.c
+--- a/drivers/of/fdt.c
++++ b/drivers/of/fdt.c
+@@ -1271,6 +1271,105 @@
+ 	return dt;
+ }
+ 
++#ifdef CONFIG_ARCH_APPLE
++extern u8 __dtbo_j314s_ane_begin[], __dtbo_j314s_ane_end[];
++#define J314S_PMGR "/soc/power-management@28e080000"
++static const char *const j314s_darts[] __initconst = {
++	"/soc/iommu@285800000", "/soc/iommu@285810000", "/soc/iommu@285820000",
++};
++static const char *const j314s_consumers[] __initconst = {
++	"/soc/npu@285c04000", J314S_PMGR "/power-controller@c000",
++	J314S_PMGR "/power-controller@c008", J314S_PMGR "/power-controller@c010",
++	J314S_PMGR "/power-controller@c018", J314S_PMGR "/power-controller@c020",
++	J314S_PMGR "/power-controller@c028",
++};
++
++static bool enable_j314s_ane __initdata;
++
++static int __init j314s_ane_param(char *value)
++{
++	enable_j314s_ane = value && !strcmp(value, "active");
++	return 0;
++}
++early_param("apple_ane.j314s", j314s_ane_param);
++
++static void *__init j314s_ane_fdt(void *original)
++{
++	static const struct { const char *sym, *path, *compat; } refs[] = {
++		{ "aic", "/soc/interrupt-controller@28e100000", "apple,t6000-aic" },
++		{ "ps_ane_sys", J314S_PMGR "/power-controller@268", "apple,pmgr-pwrstate" },
++		{ "ps_ane_sys_cpu", J314S_PMGR "/power-controller@2c8", "apple,pmgr-pwrstate" },
++	};
++	size_t overlay_size = __dtbo_j314s_ane_end - __dtbo_j314s_ane_begin;
++	void *copy, *overlay;
++	const fdt32_t *reg;
++	int soc, pmgr, len;
++	int size, i, sym, off;
++	u32 handle;
++
++	if (!enable_j314s_ane)
++		return original;
++	if (fdt_node_check_compatible(original, 0, "apple,j314s") ||
++	    fdt_node_check_compatible(original, 0, "apple,t6000"))
++		goto refuse;
++	soc = fdt_path_offset(original, "/soc");
++	pmgr = fdt_path_offset(original, J314S_PMGR);
++	if (soc < 0 || pmgr < 0 || fdt_address_cells(original, soc) != 2 ||
++	    fdt_size_cells(original, soc) != 2 || fdt_address_cells(original, pmgr) != 1 ||
++	    fdt_size_cells(original, pmgr) != 1)
++		goto refuse;
++	reg = fdt_getprop(original, pmgr, "reg", &len);
++	if (!reg || len != 4 * sizeof(*reg) || fdt32_to_cpu(reg[0]) != 2 ||
++	    fdt32_to_cpu(reg[1]) != 0x8e080000 || fdt32_to_cpu(reg[2]) ||
++	    fdt32_to_cpu(reg[3]) != 0x1c000)
++		goto refuse;
++	for (i = 0; i < ARRAY_SIZE(j314s_darts); i++)
++		if (fdt_path_offset(original, j314s_darts[i]) != -FDT_ERR_NOTFOUND)
++			goto refuse;
++	for (i = 0; i < ARRAY_SIZE(j314s_consumers); i++)
++		if (fdt_path_offset(original, j314s_consumers[i]) != -FDT_ERR_NOTFOUND)
++			goto refuse;
++	/* Known base trees have no symbols. Never overwrite existing symbols. */
++	if (fdt_path_offset(original, "/__symbols__") != -FDT_ERR_NOTFOUND ||
++	    fdt_totalsize(original) > SZ_2M)
++		goto refuse;
++	size = fdt_totalsize(original) + overlay_size + SZ_16K;
++	copy = memblock_alloc(size, 8);
++	overlay = memblock_alloc(overlay_size, 8);
++	if (!copy || !overlay)
++		goto fail;
++	memcpy(overlay, __dtbo_j314s_ane_begin, overlay_size);
++	if (fdt_open_into(original, copy, size) || fdt_add_subnode(copy, 0, "__symbols__") < 0)
++		goto fail;
++	for (i = 0; i < ARRAY_SIZE(refs); i++) {
++		off = fdt_path_offset(copy, refs[i].path);
++		if (off < 0 || fdt_node_check_compatible(copy, off, refs[i].compat))
++			goto fail;
++		if (!fdt_get_phandle(copy, off) &&
++		    (fdt_generate_phandle(copy, &handle) ||
++		     fdt_setprop_u32(copy, off, "phandle", handle)))
++			goto fail;
++		sym = fdt_path_offset(copy, "/__symbols__");
++		if (fdt_setprop_string(copy, sym, refs[i].sym, refs[i].path))
++			goto fail;
++	}
++	if (fdt_overlay_apply(copy, overlay) ||
++	    fdt_del_node(copy, fdt_path_offset(copy, "/__symbols__")))
++		goto fail;
++	memblock_free(overlay, overlay_size);
++	pr_info("J314s ANE: boot-level DT selected\n");
++	return copy;
++fail:
++	if (copy)
++		memblock_free(copy, size);
++	if (overlay)
++		memblock_free(overlay, overlay_size);
++refuse:
++	pr_warn("J314s ANE: keeping original device tree\n");
++	return original;
++}
++#endif
++
+ /**
+  * unflatten_device_tree - create tree of device_nodes from flat blob
+  *
+@@ -1299,6 +1398,9 @@
+ 		fdt = copy_device_tree(fdt);
+ 	}
+ 
++#ifdef CONFIG_ARCH_APPLE
++	fdt = j314s_ane_fdt(fdt);
++#endif
+ 	__unflatten_device_tree(fdt, NULL, &of_root,
+ 				early_init_dt_alloc_memory_arch, false);
+ 
+diff --git a/drivers/of/Makefile b/drivers/of/Makefile
+--- a/drivers/of/Makefile
++++ b/drivers/of/Makefile
+@@ -25,3 +25,4 @@
+ overlay-test-y := overlay_test.o kunit_overlay_test.dtbo.o
+ 
+ obj-$(CONFIG_OF_UNITTEST) += unittest-data/
++obj-$(CONFIG_ARCH_APPLE) += j314s_ane.dtbo.o
+diff --git a/drivers/iommu/apple-dart.c b/drivers/iommu/apple-dart.c
+--- a/drivers/iommu/apple-dart.c
++++ b/drivers/iommu/apple-dart.c
+@@ -1159,7 +1159,9 @@
+ 	sid = args->args[0];
+ 	if (dart->owned_streams && ((unsigned int)sid >= dart->num_streams ||
+ 			     !(dart->owned_streams & BIT(sid)) || args->args_count != 1 ||
+-			     !of_device_is_compatible(dev->of_node, "apple,t6001-ane")))
++			     !of_device_is_compatible(dev->of_node,
++				       of_device_is_compatible(args->np, "apple,t6000-ane-dart") ?
++				       "apple,t6000-ane" : "apple,t6001-ane")))
+ 		return -EINVAL;
+ 
+ 	if (args->args_count == 5) {
+@@ -1608,11 +1610,18 @@
+ 		dev_err(dev, "MMIO region too small (%pr)\n", res);
+ 		return -EINVAL;
+ 	}
+-	if (of_device_is_compatible(dev->of_node, "apple,t6001-ane-dart")) {
++	if (of_device_is_compatible(dev->of_node, "apple,t6001-ane-dart") ||
++	    of_device_is_compatible(dev->of_node, "apple,t6000-ane-dart")) {
+ 		u32 allowed;
+ 
+-		if (!of_machine_is_compatible("apple,t6001") ||
+-		    resource_size(res) != SZ_16K || PAGE_SIZE != SZ_16K)
++		if (of_device_is_compatible(dev->of_node, "apple,t6000-ane-dart")) {
++			if (!of_machine_is_compatible("apple,j314s") ||
++			    !of_machine_is_compatible("apple,t6000"))
++				return -ENODEV;
++		} else if (!of_machine_is_compatible("apple,t6001")) {
++			return -ENODEV;
++		}
++		if (resource_size(res) != SZ_16K || PAGE_SIZE != SZ_16K)
+ 			return -ENODEV;
+ 		switch (res->start) {
+ 		case 0x285800000ULL:
+@@ -1954,6 +1963,7 @@
+  * driver above. In particular there is no fallback OF alias for old kernels. */
+ #if IS_ENABLED(CONFIG_APPLE_DART_ANE)
+ static const struct of_device_id apple_ane_dart_match[] = {
++	{ .compatible = "apple,t6000-ane-dart", .data = &apple_dart_hw_t6000 },
+ 	{ .compatible = "apple,t6001-ane-dart", .data = &apple_dart_hw_t6000 },
+ 	{}
+ };
+diff --git a/drivers/iommu/apple-dart-ane.c b/drivers/iommu/apple-dart-ane.c
+--- a/drivers/iommu/apple-dart-ane.c
++++ b/drivers/iommu/apple-dart-ane.c
+@@ -12,9 +12,12 @@
+ {
+ 	struct device_node *np;
+ 
+-	if (!of_machine_is_compatible("apple,t6001"))
++	if (of_machine_is_compatible("apple,t6000") && of_machine_is_compatible("apple,j314s"))
++		np = of_find_compatible_node(NULL, NULL, "apple,t6000-ane");
++	else if (of_machine_is_compatible("apple,t6001"))
++		np = of_find_compatible_node(NULL, NULL, "apple,t6001-ane");
++	else
+ 		return -ENODEV;
+-	np = of_find_compatible_node(NULL, NULL, "apple,t6001-ane");
+ 	if (!np)
+ 		return -ENODEV;
+ 	if (!of_device_is_available(np)) {
+diff --git a/lib/fdt_overlay.c b/lib/fdt_overlay.c
+new file mode 100644
+--- /dev/null
++++ b/lib/fdt_overlay.c
+@@ -0,0 +1,6 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR BSD-2-Clause
++#include <linux/libfdt_env.h>
++#include <linux/kstrtox.h>
++/* libfdt needs an end pointer when parsing offsets in its own fixup list. */
++#define strtoul simple_strtoul
++#include "../scripts/dtc/libfdt/fdt_overlay.c"
+diff --git a/lib/Makefile b/lib/Makefile
+--- a/lib/Makefile
++++ b/lib/Makefile
+@@ -258,7 +258,7 @@
+ obj-$(CONFIG_REF_TRACKER) += ref_tracker.o
+ 
+ libfdt_files = fdt.o fdt_ro.o fdt_wip.o fdt_rw.o fdt_sw.o fdt_strerror.o \
+-	       fdt_empty_tree.o fdt_addresses.o
++	       fdt_empty_tree.o fdt_addresses.o fdt_overlay.o
+ $(foreach file, $(libfdt_files), \
+ 	$(eval CFLAGS_$(file) = -I $(srctree)/scripts/dtc/libfdt))
+ lib-$(CONFIG_LIBFDT) += $(libfdt_files)
+diff --git a/drivers/of/j314s_ane.dtso b/drivers/of/j314s_ane.dtso
+new file mode 100644
+--- /dev/null
++++ b/drivers/of/j314s_ane.dtso
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++/dts-v1/;
++/plugin/;
++
++&{/soc} {
++	#address-cells = <2>;
++	#size-cells = <2>;
++
++	ane: npu@285c04000 {
++		compatible = "apple,t6000-ane";
++		reg = <2 0x85c04000 0 0x24000>;
++		reg-names = "engine";
++		interrupt-parent = <&aic>;
++		interrupts = <0 0 0x302 4>;
++		interrupt-names = "ane";
++		iommus = <&dart_ane0 0 &dart_ane1 0 &dart_ane2 0 &dart_ane1 15>;
++		power-domains = <&ps_ane_sys_cpu &ps_ane_set1 &ps_ane_set2 &ps_ane_set3 &ps_ane_set4>;
++		status = "okay";
++		power-domain-names = "sys-cpu", "set1", "set2", "set3", "set4";
++	};
++
++	dart_ane0: iommu@285800000 {
++		compatible = "apple,t6000-ane-dart";
++		reg = <2 0x85800000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <0 0 0x303 4>;
++		power-domains = <&ps_ane_sys>;
++		status = "okay";
++		apple,owned-stream-mask = <1>;
++	};
++
++	dart_ane1: iommu@285810000 {
++		compatible = "apple,t6000-ane-dart";
++		reg = <2 0x85810000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <0 0 0x303 4>;
++		power-domains = <&ps_ane_sys_cpu>;
++		status = "okay";
++		apple,owned-stream-mask = <0x8001>;
++	};
++
++	dart_ane2: iommu@285820000 {
++		compatible = "apple,t6000-ane-dart";
++		reg = <2 0x85820000 0 0x4000>;
++		#iommu-cells = <1>;
++		interrupt-parent = <&aic>;
++		interrupts = <0 0 0x303 4>;
++		power-domains = <&ps_ane_sys_cpu>;
++		status = "okay";
++		apple,owned-stream-mask = <1>;
++	};
++};
++
++&{/soc/power-management@28e080000} {
++	#address-cells = <1>;
++	#size-cells = <1>;
++
++	ps_ane_set0: power-controller@c000 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc000 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_set0";
++		power-domains = <&ps_ane_sys_cpu>;
++		status = "okay";
++	};
++
++	ps_ane_base: power-controller@c008 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc008 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_base";
++		power-domains = <&ps_ane_set0>;
++		status = "okay";
++	};
++
++	ps_ane_set1: power-controller@c010 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc010 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_set1";
++		power-domains = <&ps_ane_base>;
++		status = "okay";
++	};
++
++	ps_ane_set2: power-controller@c018 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc018 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_set2";
++		power-domains = <&ps_ane_base>;
++		status = "okay";
++	};
++
++	ps_ane_set3: power-controller@c020 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc020 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_set3";
++		power-domains = <&ps_ane_base>;
++		status = "okay";
++	};
++
++	ps_ane_set4: power-controller@c028 {
++		compatible = "apple,t6000-pmgr-pwrstate", "apple,pmgr-pwrstate";
++		reg = <0xc028 4>;
++		#power-domain-cells = <0>;
++		#reset-cells = <0>;
++		label = "ane_set4";
++		power-domains = <&ps_ane_base>;
++		status = "okay";
++	};
++};
+diff --git a/Documentation/devicetree/bindings/iommu/apple,dart.yaml b/Documentation/devicetree/bindings/iommu/apple,dart.yaml
+--- a/Documentation/devicetree/bindings/iommu/apple,dart.yaml
++++ b/Documentation/devicetree/bindings/iommu/apple,dart.yaml
+@@ -28,6 +28,7 @@
+           - apple,t8103-usb4-dart
+           - apple,t8110-dart
+           - apple,t6000-dart
++          - apple,t6000-ane-dart
+           - apple,t6001-ane-dart
+       - items:
+           - enum:
+@@ -70,7 +71,7 @@
+   - if:
+       properties:
+         compatible:
+-          const: apple,t6001-ane-dart
++          enum: [ "apple,t6000-ane-dart", "apple,t6001-ane-dart" ]
+     then:
+       required:
+         - apple,owned-stream-mask
