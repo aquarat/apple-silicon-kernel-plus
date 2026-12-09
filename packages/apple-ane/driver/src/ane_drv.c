@@ -21,8 +21,10 @@
 
 #include <drm/drm_accel.h>
 #include <drm/drm_drv.h>
+#include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_print.h>
 
 #include "ane.h"
 #include "ane_tm.h"
@@ -244,8 +246,15 @@ static void ane_gem_free_object(struct drm_gem_object *gem)
 
 static int ane_gem_mmap(struct drm_gem_object *gem, struct vm_area_struct *vma);
 
+/* For fdinfo: pages are pinned from BO_INIT until the object is freed. */
+static enum drm_gem_object_status ane_gem_status(struct drm_gem_object *gem)
+{
+	return READ_ONCE(to_bo(gem)->pages) ? DRM_GEM_OBJECT_RESIDENT : 0;
+}
+
 static const struct drm_gem_object_funcs ane_gem_object_funcs = {
 	.free = ane_gem_free_object,
+	.status = ane_gem_status,
 	.vm_ops = &drm_gem_ane_vm_ops,
 	.mmap = ane_gem_mmap,
 };
@@ -353,9 +362,62 @@ static int ane_bo_free(struct drm_device *drm, void *data,
 	return 0;
 }
 
+/*
+ * Per-client accounting (struct ane_file). Both writers run under
+ * engine_lock with the same timestamps ane_stats uses, so the busy time
+ * of all clients adds up to the device's busy_ns.
+ */
+static void ane_file_begin(struct ane_file *af, u64 start_ns)
+{
+	write_seqcount_begin(&af->seq);
+	af->start_ns = start_ns;
+	write_seqcount_end(&af->seq);
+}
+
+/*
+ * The completion time is read inside the write section: a reader that
+ * saw the submission in flight read its clock before this, so its live
+ * value never exceeds the folded one and the reported time never goes
+ * backwards. Returns that time for ane_stats.
+ */
+static u64 ane_file_complete(struct ane_file *af, u64 start_ns)
+{
+	u64 end_ns;
+
+	write_seqcount_begin(&af->seq);
+	end_ns = ktime_get_ns();
+	af->start_ns = 0;
+	if (end_ns > start_ns)
+		af->busy_ns += end_ns - start_ns;
+	af->jobs++;
+	write_seqcount_end(&af->seq);
+	return end_ns;
+}
+
+/* Busy time including the running part of a submission in flight. The
+ * clock is read inside the read section (see ane_file_complete). */
+static u64 ane_file_busy_ns(struct ane_file *af, u64 *jobs)
+{
+	unsigned int seq;
+	u64 busy, start, now;
+
+	do {
+		seq = read_seqcount_begin(&af->seq);
+		busy = af->busy_ns;
+		start = af->start_ns;
+		*jobs = af->jobs;
+		now = ktime_get_ns();
+	} while (read_seqcount_retry(&af->seq, seq));
+
+	if (start && now > start)
+		busy += now - start;
+	return busy;
+}
+
 static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 {
 	struct ane_device *ane = drm->dev_private;
+	struct ane_file *af = file->driver_priv;
 	struct drm_ane_submit *args = data;
 	struct drm_gem_object *gem[ANE_TILE_COUNT] = { 0 };
 	struct drm_gem_object *btsp = NULL;
@@ -446,7 +508,9 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	 * run, record completion with the captured TM timestamp. The
 	 * stats branch is a single predictable if on a bool (default 1);
 	 * stats=0 makes this no-op. engine_lock serializes the producer
-	 * for this driver, so the union rule reduces to (end - start). */
+	 * for this driver, so the union rule reduces to (end - start).
+	 * The submitting file's fdinfo counters take the same two
+	 * timestamps. */
 	uint64_t stats_ticket = 0;
 	uint64_t stats_submit_ns = 0;
 	if (stats) {
@@ -454,13 +518,17 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 		stats_ticket = ane_stats_begin(&ane->stats_ctrs,
 					       &ane->stats_ring,
 					       stats_submit_ns, req.td_count);
+		ane_file_begin(af, stats_submit_ns);
 	}
 	err = ane_tm_execute(ane, &req);
-	if (stats)
+	if (stats) {
+		uint64_t stats_end_ns = ane_file_complete(af, stats_submit_ns);
+
 		ane_stats_complete(&ane->stats_ctrs, &ane->stats_ring,
-				   stats_ticket, ktime_get_ns(),
+				   stats_ticket, stats_end_ns,
 				   err ? (uint32_t)err : 0u,
 				   ane->last_tmst);
+	}
 
 unlock:
 	/* Restart the release hold (no-op when no level is requested). */
@@ -608,6 +676,7 @@ static void ane_stats_exit(struct ane_device *ane)
 static int ane_drm_open(struct drm_device *drm, struct drm_file *file)
 {
 	struct ane_device *ane = drm->dev_private;
+	struct ane_file *af;
 	int err;
 
 	if (!capable(CAP_SYS_RAWIO))
@@ -615,17 +684,47 @@ static int ane_drm_open(struct drm_device *drm, struct drm_file *file)
 	if (atomic_cmpxchg(&ane->client_open, 0, 1))
 		return -EBUSY;
 
+	af = kzalloc(sizeof(*af), GFP_KERNEL);
+	if (!af) {
+		atomic_set(&ane->client_open, 0);
+		return -ENOMEM;
+	}
+	seqcount_mutex_init(&af->seq, &ane->engine_lock);
+
 	/* Bring up power while the file context is created. A failed
 	 * resume propagates; nothing is released that was not acquired. */
 	err = pm_runtime_resume_and_get(ane->dev);
 	if (err < 0) {
+		kfree(af);
 		atomic_set(&ane->client_open, 0);
 		return err;
 	}
+	/* postclose frees it; a failed open never reaches postclose. */
+	file->driver_priv = af;
 
 	pm_runtime_mark_last_busy(ane->dev);
 	pm_runtime_put_autosuspend(ane->dev);
 	return 0;
+}
+
+/*
+ * DRM client usage stats (Documentation/gpu/drm-usage-stats.rst). The
+ * core prints drm-driver and drm-client-id; this adds the engine time
+ * and the size of the client's buffers. Nothing here touches hardware
+ * or waits for a submission. With stats=0 the engine keys are absent.
+ */
+static void ane_drm_show_fdinfo(struct drm_printer *p, struct drm_file *file)
+{
+	struct ane_file *af = file->driver_priv;
+
+	if (stats && af) {
+		u64 jobs;
+		u64 busy = ane_file_busy_ns(af, &jobs);
+
+		drm_printf(p, "drm-engine-ane:\t%llu ns\n", busy);
+		drm_printf(p, "ane-jobs:\t%llu\n", jobs);
+	}
+	drm_show_memory_stats(p, file);
 }
 
 /*
@@ -727,6 +826,9 @@ static void ane_drm_postclose(struct drm_device *drm, struct drm_file *file)
 	/* With the only client gone no job can follow: drop the level now.
 	 * ane_drm_release still holds the device powered here. */
 	ane_perf_idle(ane, false);
+	/* Every ioctl on this file has returned: nothing accounts to it. */
+	kfree(file->driver_priv);
+	file->driver_priv = NULL;
 	atomic_set(&ane->client_open, 0);
 }
 
@@ -761,12 +863,14 @@ static const struct file_operations ane_drm_fops = {
 	.read = drm_read,
 	.llseek = noop_llseek,
 	.mmap = drm_gem_mmap,
+	.show_fdinfo = drm_show_fdinfo,
 };
 
 static const struct drm_driver ane_drm_driver = {
 	.driver_features = DRIVER_GEM | DRIVER_COMPUTE_ACCEL,
 	.open = ane_drm_open,
 	.postclose = ane_drm_postclose,
+	.show_fdinfo = ane_drm_show_fdinfo,
 	.ioctls = ane_drm_ioctls,
 	.num_ioctls = ARRAY_SIZE(ane_drm_ioctls),
 	.fops = &ane_drm_fops,

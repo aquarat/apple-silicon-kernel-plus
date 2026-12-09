@@ -8,6 +8,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/pm_qos.h>
+#include <linux/seqlock.h>
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
 
@@ -75,6 +76,21 @@ struct ane_device {
 
 	/* Busy-queue performance level (ane_perf.c). */
 	struct ane_perf perf;
+};
+
+/*
+ * Per-client usage for DRM fdinfo (drm-engine-ane), one per open file.
+ * The submit path writes it under engine_lock, so writers are already
+ * serialized and the sequence count adds no lock or wait there. Readers
+ * (show_fdinfo) never take engine_lock: they retry on the count. The
+ * file outlives every ioctl on it, so a submission in flight keeps this
+ * alive until it has completed and accounted its time.
+ */
+struct ane_file {
+	seqcount_mutex_t seq;
+	u64 busy_ns;	/* completed submissions, submit to completion */
+	u64 jobs;	/* completed submissions, failed ones included */
+	u64 start_ns;	/* submission in flight since; 0 when none */
 };
 
 struct ane_request {
