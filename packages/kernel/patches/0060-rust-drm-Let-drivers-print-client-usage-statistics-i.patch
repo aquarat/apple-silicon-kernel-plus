@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 13:04:26 +0000
+Subject: [PATCH 60/62] rust: drm: Let drivers print client usage statistics in
+ fdinfo
+
+drm_show_fdinfo(), which the Rust DRM file operations install, prints
+drm-driver and drm-client-id and then calls the driver's show_fdinfo
+hook for the statistics described in
+Documentation/gpu/drm-usage-stats.rst (drm-engine-*, drm-*-memory).
+The Rust drm_driver vtable leaves that hook NULL, so a Rust driver has
+no way to report them.
+
+Add DriverFile::show_fdinfo() with an empty default, and install a
+callback that calls it with an Fdinfo printer. Fdinfo can print
+formatted text (drm_printf() with %pA), drm-engine-<name> lines, and
+the standard GEM memory keys through drm_show_memory_stats(). Drivers
+that do not implement the method print nothing more than before.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ rust/bindings/bindings_helper.h |  1 +
+ rust/kernel/drm/device.rs       |  2 +-
+ rust/kernel/drm/file.rs         | 73 +++++++++++++++++++++++++++++++++
+ 3 files changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/rust/bindings/bindings_helper.h b/rust/bindings/bindings_helper.h
+index a1e28c46e..dedf595ac 100644
+--- a/rust/bindings/bindings_helper.h
++++ b/rust/bindings/bindings_helper.h
+@@ -37,6 +37,7 @@
+ #include <drm/drm_gem_shmem_helper.h>
+ #include <drm/drm_gpuvm.h>
+ #include <drm/drm_ioctl.h>
++#include <drm/drm_print.h>
+ #include <drm/drm_syncobj.h>
+ #include <drm/gpu_scheduler.h>
+ #include <kunit/test.h>
+diff --git a/rust/kernel/drm/device.rs b/rust/kernel/drm/device.rs
+index d035f15a6..8681384c5 100644
+--- a/rust/kernel/drm/device.rs
++++ b/rust/kernel/drm/device.rs
+@@ -192,7 +192,7 @@ const fn compute_features() -> u32 {
+         dumb_create: T::Object::ALLOC_OPS.dumb_create,
+         dumb_map_offset: T::Object::ALLOC_OPS.dumb_map_offset,
+ 
+-        show_fdinfo: None,
++        show_fdinfo: Some(drm::File::<T::File>::show_fdinfo_callback),
+         fbdev_probe: None,
+ 
+         major: T::INFO.major,
+diff --git a/rust/kernel/drm/file.rs b/rust/kernel/drm/file.rs
+index f978061af..174f1d0a7 100644
+--- a/rust/kernel/drm/file.rs
++++ b/rust/kernel/drm/file.rs
+@@ -7,7 +7,9 @@
+ use crate::{
+     bindings,
+     drm,
++    fmt,
+     prelude::*,
++    str::CStrExt as _,
+     types::Opaque, //
+ };
+ use core::marker::PhantomData;
+@@ -22,6 +24,56 @@ pub trait DriverFile {
+ 
+     /// Get raw drm_file pointer
+     fn as_raw(&self) -> *mut bindings::drm_file;
++
++    /// Print this client's usage statistics into its fdinfo.
++    ///
++    /// Called from `drm_show_fdinfo()` after the DRM core has printed `drm-driver` and
++    /// `drm-client-id`, while the file is open. See `Documentation/gpu/drm-usage-stats.rst` for
++    /// the keys. The default prints nothing.
++    fn show_fdinfo(&self, _fdinfo: &mut Fdinfo<'_>) {}
++}
++
++/// The printer a [`DriverFile::show_fdinfo`] implementation writes its keys to.
++///
++/// # Invariants
++///
++/// `printer` and `file` are the valid `struct drm_printer` and `struct drm_file` that
++/// `drm_show_fdinfo()` passed to the driver's `show_fdinfo` callback, for the lifetime `'a`.
++pub struct Fdinfo<'a> {
++    printer: *mut bindings::drm_printer,
++    file: *mut bindings::drm_file,
++    _p: PhantomData<&'a mut bindings::drm_printer>,
++}
++
++impl Fdinfo<'_> {
++    /// Print formatted text. Each key is one line, `key:\tvalue\n`.
++    pub fn print(&mut self, args: fmt::Arguments<'_>) {
++        // SAFETY: `self.printer` is valid by the type invariants. Passing a void pointer to
++        // `Arguments` is valid for `%pA`.
++        unsafe {
++            bindings::drm_printf(
++                self.printer,
++                c"%pA".as_char_ptr(),
++                core::ptr::from_ref(&args).cast::<crate::ffi::c_void>(),
++            );
++        }
++    }
++
++    /// Print `drm-engine-<engine>: <ns> ns`, the time the client kept that engine busy.
++    ///
++    /// `engine` must not contain whitespace or colons.
++    pub fn engine_ns(&mut self, engine: &str, ns: u64) {
++        self.print(fmt!("drm-engine-{engine}:\t{ns} ns\n"));
++    }
++
++    /// Print the standard memory keys for the client's GEM handles (`drm_show_memory_stats()`).
++    ///
++    /// This walks the file's handle table under its spinlock.
++    pub fn memory_stats(&mut self) {
++        // SAFETY: Both pointers are valid by the type invariants, and the DRM core calls
++        // `show_fdinfo` in process context, where `drm_show_memory_stats()` may be called.
++        unsafe { bindings::drm_show_memory_stats(self.printer, self.file) };
++    }
+ }
+ 
+ /// An open DRM File.
+@@ -102,6 +154,27 @@ pub(crate) extern "C" fn postclose_callback(
+         // SAFETY: `file.driver_priv` has been created in `open_callback` through `KBox::into_raw`.
+         let _ = unsafe { KBox::from_raw(file.driver_priv()) };
+     }
++
++    /// The show_fdinfo callback of a `struct drm_driver`.
++    pub(crate) extern "C" fn show_fdinfo_callback(
++        printer: *mut bindings::drm_printer,
++        raw_file: *mut bindings::drm_file,
++    ) {
++        // SAFETY: `drm_show_fdinfo()` passes an open `struct drm_file`. The seq_file read holds a
++        // reference to the `struct file`, so `postclose_callback()` cannot run concurrently, and
++        // `driver_priv` was set by `open_callback()`, which succeeded for any installed file.
++        let file = unsafe { File::<T>::from_raw(raw_file) };
++
++        // INVARIANT: `drm_show_fdinfo()` passes valid `printer` and `raw_file` pointers for the
++        // duration of this call.
++        let mut fdinfo = Fdinfo {
++            printer,
++            file: raw_file,
++            _p: PhantomData,
++        };
++
++        file.inner().show_fdinfo(&mut fdinfo);
++    }
+ }
+ 
+ impl<T: DriverFile> super::private::Sealed for File<T> {}
