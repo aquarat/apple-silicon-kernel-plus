@@ -10,8 +10,8 @@ and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
 RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-sudo dkms add apple-ane/0.5.14.6
-sudo dkms install apple-ane/0.5.14.6 -k "$(uname -r)"
+sudo dkms add apple-ane/0.5.14.7
+sudo dkms install apple-ane/0.5.14.7 -k "$(uname -r)"
 sudo modprobe apple-ane enable=1
 ```
 
@@ -32,7 +32,7 @@ rejects an absent or incompatible tree. Do not substitute generic DART
 compatibles. Once enabled, the provider stays resident until the next
 boot. Its scoped sleep callbacks passed a platform PM test; unattended
 system sleep has not been qualified. Use a separate test boot.
-Remove the DKMS installation with `dkms remove apple-ane/0.5.14.6 --all`
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.7 --all`
 before removing the RPM. Run that on a boot where ANE is not in use.
 
 Optional (0.5.14.5): `perf_level=5` raises the engine's performance level
@@ -41,6 +41,16 @@ last one. It needs a tree with kernel patch 0074 and a running PMP;
 otherwise `perf_state` reads `unavailable` and nothing changes. It is off
 by default because it costs more energy above idle per call; see the
 notes below for the measurements.
+
+Per-client usage (0.5.14.7): `/proc/<pid>/fdinfo/<fd>` of an open
+`/dev/accel/accel0` carries the standard DRM client keys:
+`drm-driver: ane`, `drm-client-id`, `drm-engine-ane` (busy time in ns,
+the same submit-to-completion windows as the device's `ane_stats`
+`busy_ns`), `ane-jobs` and the client's buffer memory
+(`drm-total-memory`, `drm-shared-memory`, `drm-resident-memory`). With
+`stats=0` the engine keys are left out. Generic tools that scan only DRM
+nodes (major 226), such as `nvtop` and `gputop`, do not list accel
+devices; see the [driver notes](../../docs/apple-ane.md#per-client-usage-fdinfo-05147).
 
 ## Measurements
 

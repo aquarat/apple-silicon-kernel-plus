@@ -174,6 +174,74 @@ clients. Out of scope: system sleep with a level held. The primary use is
 a server that does not sleep; the suspend path releases the level, but no
 sleep/wake cycle was run with it.
 
+## Per-client usage (fdinfo, 0.5.14.7)
+
+The driver implements the DRM client usage stats
+(`Documentation/gpu/drm-usage-stats.rst`). Each open file of
+`/dev/accel/accel0` shows them in `/proc/<pid>/fdinfo/<fd>`:
+
+```
+drm-driver:	ane
+drm-client-id:	47
+drm-engine-ane:	25240721551 ns
+ane-jobs:	2807
+drm-total-memory:	48592 KiB
+drm-shared-memory:	0
+drm-resident-memory:	48592 KiB
+```
+
+* **drm-engine-ane** is the time the engine spent on this client's
+  submissions: for each job, from the moment it is handed to the engine
+  to its completion, the same window the device's `ane_stats` `busy_ns`
+  counts. A job in flight is included up to the moment of reading, so
+  the value advances during a long job and never goes backwards. The
+  engine runs one job at a time and admits one open file at a time, so
+  the clients' totals add up to `busy_ns`.
+* **ane-jobs** (driver-specific key) counts the client's completed
+  submissions, failed ones included, like `ane_stats` `jobs`.
+* **Memory** comes from the DRM helper over the client's buffer handles.
+  Buffers are pinned from creation to release, so resident equals total.
+  There are no fences, so `drm-active-memory` is not printed.
+* No `drm-cycles-ane` or `drm-maxfreq-ane`: the driver has no engine
+  cycle counter. `drm-client-name` does not appear because the ioctl
+  filter admits only `DRM_IOCTL_VERSION` from the core set.
+* `stats=0` leaves out the engine keys. The memory keys remain.
+
+**Cost and lifetime.** The submit path, which already holds the job
+lock, writes the per-file counters under a sequence count: no new lock
+and no allocation per job. Readers never take the job lock; they retry
+if a completion lands mid-read. The file cannot be released while one
+of its ioctls is running, so a job in flight always accounts to a live
+file, including when another thread closes the descriptor or the process
+is killed. The [fdinfo decision](decisions/261209-122000-01-ane-fdinfo.md)
+lists the alternatives that were rejected.
+
+**Measured (2026-12-09, J314c, 7.3.7 lab kernel with the release DT,
+boot level).** Face kits from the H13 compiler, every output compared
+byte for byte with the kit's gate output.
+
+| Check | Result |
+|---|---|
+| Per-client time vs `ane_stats` | Four clients in sequence (recognizer, two detectors, recognizer; 4,683 jobs, 43.83 s busy): sum of `drm-engine-ane` equal to the `busy_ns` delta to the nanosecond; `ane-jobs` equal to the `jobs` delta |
+| Separate clients | Each open file a new `drm-client-id`; a second open while one is held gets `EBUSY`. A forked child using the inherited file shows the same id and counters as its parent, so tools count it once |
+| Readers | 356,391 reads of one client's fdinfo in 3 s during jobs: never decreased, longest gap between reads 0.09 ms (a recognizer job takes about 9 ms) |
+| Close with a job in flight | Six runs closing the descriptor from another thread during a call, and one `SIGKILL` during jobs with the reader running: no warning, no wedge, zero DART faults, six exact jobs afterwards |
+| Latency, recognizer (v10s) p50 | 0.5.14.6: 10.701 / 10.699 ms; 0.5.14.7: 10.702 / 10.701 ms (two alternating 30 s rounds, about 2,808 calls each) |
+| Latency, detector (d10b7p) p50 | 0.5.14.6: 24.09 / 24.06 ms; 0.5.14.7: 24.02 / 24.04 ms |
+| 50,000 one-task jobs (`ane-run`) | 0.5.14.6: 46.6 / 46.8 µs per job; 0.5.14.7: 44.7 / 45.8 µs |
+
+The difference is within the run-to-run spread.
+
+**Monitors.** A tool must look at accel nodes (character major 261) to
+see this. `nvtop` 3.4.0 counts only DRM nodes (major 226) and has a
+backend per known driver, with none for `ane` (or for the Asahi GPU): it
+prints "No GPU to monitor." on this machine with or without an ANE
+client. `gputop` from igt-gpu-tools 2.4 is generic but also scans only
+major 226 (`is_drm_fd` in `lib/igt_drm_clients.c`) and reports no clients.
+A reader that also scans major 261 and groups by `drm-client-id` showed
+each client with its engine utilisation (73–85 % for back-to-back face
+calls) and memory.
+
 ## SID 15 and provenance
 
 On the private test kernel, each multiply or add produced one middle-bank

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 %global debug_package %{nil}
 Name:           apple-ane
-Version:        0.5.14.6
+Version:        0.5.14.7
 Release:        1%{?dist}
 Summary:        Opt-in M1 Pro and Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
@@ -40,6 +40,10 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_unitdir}/apple-ane-j314s.service
 
 %changelog
+* Wed Dec 09 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.7-1
+- Report per-client usage through DRM fdinfo: drm-engine-ane busy time,
+  ane-jobs and the client's buffer memory (drm-total/shared/resident-memory).
+
 * Mon Dec 07 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.6-1
 - Admit the boot-level J314s engine with the T6000 three-bank DART topology.
 
