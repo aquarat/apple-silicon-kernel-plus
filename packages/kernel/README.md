@@ -364,6 +364,21 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   restores the old reference. Boost stays off by default.
   [docs/cpufreq-boost-limits.md](../../docs/cpufreq-boost-limits.md).
 
+### GPU usage per client (fdinfo), patches 0060-0062
+
+- 0060: the Rust DRM abstraction gets a `show_fdinfo` hook
+  (`DriverFile::show_fdinfo`, empty by default), so a Rust driver can add
+  the usage keys of `Documentation/gpu/drm-usage-stats.rst` after the
+  `drm-driver`/`drm-client-id` lines the core already prints.
+- 0061: Rust shmem GEM objects report residency, so
+  `drm_show_memory_stats()` prints `drm-resident-memory`.
+- 0062: `asahi` prints `drm-engine-vertex`, `drm-engine-fragment` and
+  `drm-engine-compute` (ns, from the firmware's per-command start/end
+  stamps, charged when a command completes) and the memory keys. The stamps
+  need two extra firmware micro-sequence ops per command;
+  `asahi.engine_stats=0` leaves them out and the engine keys at zero.
+  First in `plus4` ([docs/asahi-gpu-fdinfo.md](../../docs/asahi-gpu-fdinfo.md)).
+
 ### Media engines, patches 0080-0089
 
 - 0080: the t600x device trees give the MSR scaler and its DART interrupts

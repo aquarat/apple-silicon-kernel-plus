@@ -1,0 +1,484 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 13:04:26 +0000
+Subject: [PATCH 62/62] drm/asahi: Report per-client engine time and memory in
+ fdinfo
+
+GPU monitors (nvtop, gputop, qmassa) read per-client usage from the
+DRM fdinfo keys in Documentation/gpu/drm-usage-stats.rst. asahi prints
+only drm-driver and drm-client-id, so its clients show no GPU use.
+
+Print, per DRM file:
+
+  drm-engine-vertex:   <ns> ns   vertex/tiling stage of render commands
+  drm-engine-fragment: <ns> ns   fragment stage of render commands
+  drm-engine-compute:  <ns> ns   compute commands
+
+and the standard GEM memory keys from drm_show_memory_stats():
+drm-total-memory, drm-shared-memory and drm-resident-memory. (The
+helper's drm-active-memory needs fences in the BOs' reservation
+objects; asahi uses explicit sync and adds none, so it does not
+appear.)
+
+The time comes from the firmware. Each vertex, fragment and compute
+command already has a kernel-owned timestamp object that the Timestamp
+micro-sequence ops fill in, but the driver adds those ops only when
+user space asks for timestamps. With accounting on they are always
+added (start after the stage's Start op, end after its WaitForIdle),
+and the completion callback of a command that finished without error
+adds end - start to its file's counter. The internal stamps count
+the GPU timer (base_clock_hz, 24 MHz): on an M2, a saturated compute
+queue read 0.0235 of wall time per second when they were taken as
+nanoseconds, i.e. 0.98 at 24 MHz. They are converted to nanoseconds. The ops are the ones the driver used
+on every command that had a result buffer, before the user timestamp
+interface replaced it.
+
+The counters live in an Arc shared by the file, its queues and the
+callbacks of commands in flight, so destroying a queue or closing the
+file while commands run is safe and queue destruction does not reset
+them. Each completion does one relaxed atomic add; submission takes no
+new locks and allocates nothing new; reading fdinfo loads three
+counters and walks the handle table for the memory keys.
+
+The intervals are firmware stage envelopes: they include time a stage
+spent preempted or stalled between its start and end ops, overlapping
+commands on one engine are summed rather than merged, and a command is
+charged when it completes. Vertex and fragment work of different
+commands overlap, so their sum can exceed wall time, and if the
+firmware runs another client's work on the same engine inside a
+stage's window, both are charged for that time. Failed commands
+are not charged. drm-cycles-* and drm-maxfreq-* are not reported: the
+stamps count time, not GPU clock cycles.
+
+asahi.engine_stats=0 turns accounting off: no extra ops, and the
+engine keys stay at zero.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ drivers/gpu/drm/asahi/asahi.rs         |  6 ++
+ drivers/gpu/drm/asahi/file.rs          | 20 +++++-
+ drivers/gpu/drm/asahi/gpu.rs           |  4 ++
+ drivers/gpu/drm/asahi/queue/compute.rs | 20 +++++-
+ drivers/gpu/drm/asahi/queue/mod.rs     |  5 ++
+ drivers/gpu/drm/asahi/queue/render.rs  | 33 ++++++++--
+ drivers/gpu/drm/asahi/usage.rs         | 84 ++++++++++++++++++++++++++
+ 7 files changed, 162 insertions(+), 10 deletions(-)
+ create mode 100644 drivers/gpu/drm/asahi/usage.rs
+
+diff --git a/drivers/gpu/drm/asahi/asahi.rs b/drivers/gpu/drm/asahi/asahi.rs
+index 2d0a78b3c..83530e9dd 100644
+--- a/drivers/gpu/drm/asahi/asahi.rs
++++ b/drivers/gpu/drm/asahi/asahi.rs
+@@ -24,6 +24,7 @@
+ mod queue;
+ mod regs;
+ mod slotalloc;
++mod usage;
+ mod util;
+ #[cfg(CONFIG_DRM_ASAHI_MAPLE_TREE)]
+ mod vm;
+@@ -55,5 +56,10 @@
+             // permissions: 0o644,
+             description: "Fully isolate GPU contexts (limits performance)",
+         },
++        engine_stats: u32 {
++            default: 1,
++            // permissions: 0,
++            description: "Per-client engine time in fdinfo (0: off, no extra timestamp ops)",
++        },
+     },
+ }
+diff --git a/drivers/gpu/drm/asahi/file.rs b/drivers/gpu/drm/asahi/file.rs
+index 4ecd6f793..474733b7d 100644
+--- a/drivers/gpu/drm/asahi/file.rs
++++ b/drivers/gpu/drm/asahi/file.rs
+@@ -19,6 +19,7 @@
+     mmu,
+     module_parameters,
+     queue,
++    usage,
+     util::{
+         align,
+         align_down,
+@@ -211,6 +212,8 @@ pub(crate) struct File {
+     queues: xarray::XArray<Arc<Mutex<KBox<dyn queue::Queue>>>>,
+     // #[pin]
+     objects: xarray::XArray<KBox<Object>>,
++    /// Engine time of this client's commands, shared with its queues.
++    usage: Arc<usage::ClientUsage>,
+ }
+ 
+ /// Convenience type alias for our DRM `File` type.
+@@ -233,21 +236,32 @@ fn open(device: &drm::Device<Self::Driver, Registered>) -> Result<Pin<KBox<Self>
+             let gpu = &reg_data.gpu;
+             let id = gpu.ids().file.next();
+ 
++            let usage = Arc::new(
++                usage::ClientUsage::new(gpu.get_cfg().base_clock_hz),
++                GFP_KERNEL,
++            )?;
++
+             mod_dev_dbg!(device, "[File {}]: DRM device opened\n", id);
+-            Ok(KBox::pin_init(File::new(id), GFP_KERNEL)?)
++            Ok(KBox::pin_init(File::new(id, usage), GFP_KERNEL)?)
+         })
+     }
+ 
+     fn as_raw(&self) -> *mut bindings::drm_file {
+         todo!()
+     }
++
++    /// fdinfo: engine time (`drm-engine-*`) and GEM memory (`drm-*-memory`).
++    fn show_fdinfo(&self, fdinfo: &mut drm::file::Fdinfo<'_>) {
++        self.usage.show_fdinfo(fdinfo);
++        fdinfo.memory_stats();
++    }
+ }
+ 
+ // SAFETY: All bit patterns are valid by construction.
+ unsafe impl AnyBitPattern for uapi::drm_asahi_gem_bind_op {}
+ 
+ impl File {
+-    fn new(id: u64) -> impl PinInit<Self, Error> {
++    fn new(id: u64, usage: Arc<usage::ClientUsage>) -> impl PinInit<Self, Error> {
+         unsafe {
+             pin_init::pin_init_from_closure(move |slot: *mut Self| {
+                 let raw_vms = addr_of_mut!((*slot).vms);
+@@ -264,6 +278,7 @@ fn new(id: u64) -> impl PinInit<Self, Error> {
+                     .__init(raw_objects)?;
+ 
+                 (*slot).id = id;
++                addr_of_mut!((*slot).usage).write(usage);
+                 Ok(())
+             })
+         }
+@@ -975,6 +990,7 @@ pub(crate) fn queue_create(
+             // TODO: Plumb deeper the enum
+             uapi::drm_asahi_priority_DRM_ASAHI_PRIORITY_REALTIME - data.priority,
+             data.usc_exec_base,
++            file.inner().usage.clone(),
+         )?;
+ 
+         data.queue_id = resv.index().try_into()?;
+diff --git a/drivers/gpu/drm/asahi/gpu.rs b/drivers/gpu/drm/asahi/gpu.rs
+index 28d3562fc..3f81ec5b7 100644
+--- a/drivers/gpu/drm/asahi/gpu.rs
++++ b/drivers/gpu/drm/asahi/gpu.rs
+@@ -83,6 +83,7 @@
+     mmu,
+     queue,
+     regs,
++    usage,
+     workqueue, //
+ };
+ 
+@@ -290,6 +291,7 @@ fn new_queue(
+         ualloc_priv: Arc<Mutex<alloc::DefaultAllocator>>,
+         priority: u32,
+         usc_exec_base: u64,
++        usage: Arc<usage::ClientUsage>,
+     ) -> Result<KBox<dyn queue::Queue>>;
+     /// Return a reference to the global `SequenceIDs` instance.
+     fn ids(&self) -> &SequenceIDs;
+@@ -1326,6 +1328,7 @@ fn new_queue(
+         ualloc_priv: Arc<Mutex<alloc::DefaultAllocator>>,
+         priority: u32,
+         usc_exec_base: u64,
++        usage: Arc<usage::ClientUsage>,
+     ) -> Result<KBox<dyn queue::Queue>> {
+         let mut kalloc = self.alloc();
+         let id = self.ids.queue.next();
+@@ -1342,6 +1345,7 @@ fn new_queue(
+                 id,
+                 priority,
+                 usc_exec_base,
++                usage,
+             )?,
+             GFP_KERNEL,
+         )?)
+diff --git a/drivers/gpu/drm/asahi/queue/compute.rs b/drivers/gpu/drm/asahi/queue/compute.rs
+index c9f205708..62a09b473 100644
+--- a/drivers/gpu/drm/asahi/queue/compute.rs
++++ b/drivers/gpu/drm/asahi/queue/compute.rs
+@@ -16,7 +16,8 @@
+     file,
+     fw,
+     gpu,
+-    microseq, //
++    microseq,
++    usage, //
+ };
+ use crate::{
+     inner_ptr,
+@@ -102,6 +103,11 @@ pub(super) fn submit_compute(
+             GFP_KERNEL,
+         )?;
+ 
++        // fdinfo engine time: always record the internal timestamps, and charge them on
++        // completion (usage.rs).
++        let account = usage::enabled();
++        let charge = account.then(|| (self.usage.clone(), timestamps.clone()));
++
+         let uuid = 0;
+         mod_dev_dbg!(self.dev, "[Submission {}] UUID = {:#x?}\n", id, uuid);
+ 
+@@ -150,7 +156,7 @@ pub(super) fn submit_compute(
+                             notifier_buf: inner_weak_ptr!(notifier.weak_pointer(), state.unk_buf),
+                         })?;
+ 
+-                        if user_timestamps.any() {
++                        if account || user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(true),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -174,7 +180,7 @@ pub(super) fn submit_compute(
+                             header: microseq::op::WaitForIdle2::HEADER,
+                         })?;
+ 
+-                        if user_timestamps.any() {
++                        if account || user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(false),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -362,6 +368,14 @@ pub(super) fn submit_compute(
+         comp_job.add_cb(comp, vm_bind.slot(), move |error| {
+             if let Some(err) = error {
+                 fence.set_error(err.into())
++            } else if let Some((client, timestamps)) = charge {
++                let (start, end) = timestamps.with(|raw, _| {
++                    (
++                        raw.start.load(Ordering::Relaxed),
++                        raw.end.load(Ordering::Relaxed),
++                    )
++                });
++                client.charge(usage::Engine::Compute, start, end);
+             }
+ 
+             fence.command_complete();
+diff --git a/drivers/gpu/drm/asahi/queue/mod.rs b/drivers/gpu/drm/asahi/queue/mod.rs
+index 4f4405b28..a8a6b2f7a 100644
+--- a/drivers/gpu/drm/asahi/queue/mod.rs
++++ b/drivers/gpu/drm/asahi/queue/mod.rs
+@@ -44,6 +44,7 @@
+     fw,
+     gpu,
+     mmu,
++    usage,
+     workqueue, //
+ };
+ 
+@@ -141,6 +142,8 @@ pub(crate) struct QueueInner {
+     notifier_list: Arc<GpuObject<fw::event::NotifierList>>,
+     notifier: Arc<GpuObject<fw::event::Notifier::ver>>,
+     usc_exec_base: u64,
++    /// Engine time of the owning DRM file.
++    usage: Arc<usage::ClientUsage>,
+     id: u64,
+     #[ver(V >= V13_0B4)]
+     counter: AtomicU64,
+@@ -454,6 +457,7 @@ pub(crate) fn new<'drm>(
+         id: u64,
+         priority: u32,
+         usc_exec_base: u64,
++        usage: Arc<usage::ClientUsage>,
+     ) -> Result<Queue::ver> {
+         mod_dev_dbg!(dev, "[Queue {}] Creating queue\n", id);
+ 
+@@ -519,6 +523,7 @@ pub(crate) fn new<'drm>(
+                 notifier_list: Arc::new(notifier_list, GFP_KERNEL)?,
+                 notifier,
+                 usc_exec_base,
++                usage,
+                 id,
+                 #[ver(V >= V13_0B4)]
+                 counter: AtomicU64::new(0),
+diff --git a/drivers/gpu/drm/asahi/queue/render.rs b/drivers/gpu/drm/asahi/queue/render.rs
+index 68c4856ca..cbed75f01 100644
+--- a/drivers/gpu/drm/asahi/queue/render.rs
++++ b/drivers/gpu/drm/asahi/queue/render.rs
+@@ -18,7 +18,8 @@
+     file,
+     fw,
+     gpu,
+-    microseq, //
++    microseq,
++    usage, //
+ };
+ use crate::{
+     inner_ptr,
+@@ -366,6 +367,10 @@ pub(super) fn submit_render(
+             GFP_KERNEL,
+         )?;
+ 
++        // fdinfo engine time: always record the internal timestamps, and charge them on
++        // completion (usage.rs).
++        let account = usage::enabled();
++
+         let unk1 = false;
+ 
+         let mut tile_config: u64 = 0;
+@@ -511,7 +516,7 @@ pub(super) fn submit_render(
+                             notifier_buf: inner_weak_ptr!(notifier.weak_pointer(), state.unk_buf),
+                         })?;
+ 
+-                        if frg_user_timestamps.any() {
++                        if account || frg_user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(true),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -535,7 +540,7 @@ pub(super) fn submit_render(
+                             header: microseq::op::WaitForIdle2::HEADER,
+                         })?;
+ 
+-                        if frg_user_timestamps.any() {
++                        if account || frg_user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(false),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -929,9 +934,18 @@ pub(super) fn submit_render(
+         mod_dev_dbg!(self.dev, "[Submission {}] Add Frag\n", id);
+         fence.add_command();
+ 
++        let charge = account.then(|| (self.usage.clone(), timestamps.clone()));
+         frag_job.add_cb(frag, vm_bind.slot(), move |error| {
+             if let Some(err) = error {
+                 fence.set_error(err.into());
++            } else if let Some((client, timestamps)) = charge {
++                let (start, end) = timestamps.with(|raw, _| {
++                    (
++                        raw.frag.start.load(Ordering::Relaxed),
++                        raw.frag.end.load(Ordering::Relaxed),
++                    )
++                });
++                client.charge(usage::Engine::Fragment, start, end);
+             }
+ 
+             fence.command_complete();
+@@ -1022,7 +1036,7 @@ pub(super) fn submit_render(
+                             unk_178: (!clustering) as u32,
+                         })?;
+ 
+-                        if vtx_user_timestamps.any() {
++                        if account || vtx_user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(true),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -1046,7 +1060,7 @@ pub(super) fn submit_render(
+                             header: microseq::op::WaitForIdle2::HEADER,
+                         })?;
+ 
+-                        if vtx_user_timestamps.any() {
++                        if account || vtx_user_timestamps.any() {
+                             builder.add(microseq::Timestamp::ver {
+                                 header: microseq::op::Timestamp::new(false),
+                                 command_time: inner_weak_ptr!(ptr, command_time),
+@@ -1368,9 +1382,18 @@ pub(super) fn submit_render(
+ 
+         mod_dev_dbg!(self.dev, "[Submission {}] Add Vertex\n", id);
+         fence.add_command();
++        let charge = account.then(|| (self.usage.clone(), timestamps.clone()));
+         vtx_job.add_cb(vtx, vm_bind.slot(), move |error| {
+             if let Some(err) = error {
+                 fence.set_error(err.into())
++            } else if let Some((client, timestamps)) = charge {
++                let (start, end) = timestamps.with(|raw, _| {
++                    (
++                        raw.vtx.start.load(Ordering::Relaxed),
++                        raw.vtx.end.load(Ordering::Relaxed),
++                    )
++                });
++                client.charge(usage::Engine::Vertex, start, end);
+             }
+ 
+             fence.command_complete();
+diff --git a/drivers/gpu/drm/asahi/usage.rs b/drivers/gpu/drm/asahi/usage.rs
+new file mode 100644
+index 000000000..3e83f457f
+--- /dev/null
++++ b/drivers/gpu/drm/asahi/usage.rs
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-2.0-only OR MIT
++
++//! Per-client GPU engine time, reported in fdinfo as `drm-engine-*`.
++//!
++//! Every DRM file owns one [`ClientUsage`]. Its queues hold a reference, and so does each
++//! submitted command's completion callback, so the counters outlive queue destruction and
++//! commands still in flight when the file is closed. When a vertex, fragment or compute command
++//! completes without error, its callback charges the interval between the start and end stamps
++//! that the firmware's `Timestamp` micro-sequence ops wrote into the command's internal
++//! timestamp object. Those internal stamps count the GPU's timer (`base_clock_hz`, 24 MHz on
++//! every supported SoC); they are converted to nanoseconds here.
++//!
++//! The intervals are firmware stage envelopes: they include time the stage spent preempted or
++//! stalled between its start and end ops, and overlapping commands on the same engine are summed,
++//! not merged. A command is charged when it completes, so a long command shows up all at once.
++
++use crate::module_parameters;
++use core::sync::atomic::{
++    AtomicU64,
++    Ordering, //
++};
++use kernel::drm::file::Fdinfo;
++use kernel::time::NSEC_PER_SEC;
++
++/// The firmware pipes a command is charged to.
++#[derive(Debug, Copy, Clone)]
++pub(crate) enum Engine {
++    /// Vertex processing and tiling of a render command.
++    Vertex = 0,
++    /// Fragment processing of a render command.
++    Fragment = 1,
++    /// A compute command.
++    Compute = 2,
++}
++
++/// fdinfo names of the engines, indexed by [`Engine`].
++const ENGINE_NAMES: [&str; 3] = ["vertex", "fragment", "compute"];
++
++/// Whether new commands record internal timestamps and charge their engine time.
++///
++/// Read once per submission, from the `engine_stats` module parameter.
++pub(crate) fn enabled() -> bool {
++    module_parameters::engine_stats.value() != 0
++}
++
++/// Engine time used by one DRM client.
++pub(crate) struct ClientUsage {
++    ns: [AtomicU64; 3],
++    /// Frequency of the timer the firmware stamps count, in Hz.
++    timer_hz: u64,
++}
++
++impl ClientUsage {
++    pub(crate) fn new(timer_hz: u32) -> Self {
++        Self {
++            ns: [const { AtomicU64::new(0) }; 3],
++            timer_hz: timer_hz.into(),
++        }
++    }
++
++    /// Charge one completed stage, `start` and `end` in firmware timer ticks.
++    ///
++    /// A missing stamp (still zero: the op did not run) or a reversed interval is ignored.
++    pub(crate) fn charge(&self, engine: Engine, start: u64, end: u64) {
++        if start == 0 || end <= start || self.timer_hz == 0 {
++            return;
++        }
++        let ticks = end - start;
++        let nsec = NSEC_PER_SEC as u64;
++        // ticks % timer_hz < 2^32, so the second product cannot overflow.
++        let ns = (ticks / self.timer_hz)
++            .saturating_mul(nsec)
++            .saturating_add(ticks % self.timer_hz * nsec / self.timer_hz);
++        // Wraps only after 584 years of accumulated time.
++        self.ns[engine as usize].fetch_add(ns, Ordering::Relaxed);
++    }
++
++    /// Print one `drm-engine-<name>: <ns> ns` line per engine.
++    pub(crate) fn show_fdinfo(&self, fdinfo: &mut Fdinfo<'_>) {
++        for (name, ns) in ENGINE_NAMES.iter().zip(self.ns.iter()) {
++            fdinfo.engine_ns(name, ns.load(Ordering::Relaxed));
++        }
++    }
++}

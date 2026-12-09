@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 13:04:26 +0000
+Subject: [PATCH 61/62] rust: drm: gem: shmem: Report residency to fdinfo
+ memory stats
+
+drm_show_memory_stats() prints drm-resident-memory only when the
+objects' status callback reports DRM_GEM_OBJECT_RESIDENT. The Rust
+shmem object vtable has no status callback, so fdinfo of a Rust shmem
+driver shows total and shared memory but never resident memory.
+
+Add one that does what panfrost and panthor do for their shmem
+objects: an object is resident while it has a page array or was
+imported. The callback runs under the file's table_lock spinlock, so
+it reads the two pointers without the reservation lock; the value is a
+snapshot for statistics only. Objects are never reported purgeable.
+
+The callback returns enum drm_gem_object_status through an indirect
+call, so the enum becomes a bindgen newtype with its CFI encoding, like
+the other enums in rust/bindgen_parameters that cross indirect calls.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ rust/bindgen_parameters      |  2 ++
+ rust/kernel/drm/gem/shmem.rs | 31 ++++++++++++++++++++++++++++++-
+ 2 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/rust/bindgen_parameters b/rust/bindgen_parameters
+index a99397df9..fbf78e492 100644
+--- a/rust/bindgen_parameters
++++ b/rust/bindgen_parameters
+@@ -43,6 +43,8 @@
+ --with-attribute-custom-enum=irqreturn='#[cfi_encoding="9irqreturn"]'
+ --newtype-enum lru_status
+ --with-attribute-custom-enum=lru_status='#[cfi_encoding="10lru_status"]'
++--newtype-enum drm_gem_object_status
++--with-attribute-custom-enum=drm_gem_object_status='#[cfi_encoding="21drm_gem_object_status"]'
+ 
+ # `seccomp`'s comment gets understood as a doctest
+ --no-doc-comments
+diff --git a/rust/kernel/drm/gem/shmem.rs b/rust/kernel/drm/gem/shmem.rs
+index 7f30c347f..0e34258f8 100644
+--- a/rust/kernel/drm/gem/shmem.rs
++++ b/rust/kernel/drm/gem/shmem.rs
+@@ -144,7 +144,7 @@ impl<T: DriverObject> Object<T> {
+         vmap: Some(bindings::drm_gem_shmem_object_vmap),
+         vunmap: Some(bindings::drm_gem_shmem_object_vunmap),
+         mmap: Some(bindings::drm_gem_shmem_object_mmap),
+-        status: None,
++        status: Some(Self::status_callback),
+         rss: None,
+         #[allow(unused_unsafe, reason = "Safe since Rust 1.82.0")]
+         // SAFETY: `drm_gem_shmem_vm_ops` is a valid, static const on the C side.
+@@ -163,6 +163,35 @@ pub fn dev(&self) -> &Device<T::Driver> {
+         unsafe { Device::from_raw((*self.as_raw()).dev) }
+     }
+ 
++    /// Report residency to `drm_show_memory_stats()` (fdinfo `drm-resident-memory`).
++    ///
++    /// Like the C shmem drivers (panfrost, panthor): an object is resident while it has a page
++    /// array or was imported. Called under the file's `table_lock` spinlock, so it reads the
++    /// pointers without taking the reservation lock; the result is a snapshot for statistics.
++    extern "C" fn status_callback(
++        obj: *mut bindings::drm_gem_object,
++    ) -> bindings::drm_gem_object_status {
++        // SAFETY: DRM passes a valid GEM object, and every object with this vtable was created
++        // by `drm_gem_shmem_create()` or `drm_gem_shmem_init()`, so it is contained within a
++        // `drm_gem_shmem_object`.
++        let shmem = unsafe { container_of!(obj, bindings::drm_gem_shmem_object, base) };
++
++        // SAFETY: `shmem` and `obj` are valid (above). Unlocked reads of pointer-sized fields; a
++        // stale value only makes the statistic stale.
++        let (pages, import_attach) = unsafe {
++            (
++                ptr::read_volatile(&raw const (*shmem).pages),
++                ptr::read_volatile(&raw const (*obj).import_attach),
++            )
++        };
++
++        if !pages.is_null() || !import_attach.is_null() {
++            bindings::drm_gem_object_status::DRM_GEM_OBJECT_RESIDENT
++        } else {
++            bindings::drm_gem_object_status(0)
++        }
++    }
++
+     extern "C" fn free_callback(obj: *mut bindings::drm_gem_object) {
+         // SAFETY:
+         // - DRM always passes a valid gem object here
