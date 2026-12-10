@@ -673,7 +673,11 @@ static int ane_perf_fixup(struct ane_device *ane)
 	device_initialize(vdev);
 	vdev->parent = dev;
 	vdev->release = ane_perf_vdev_release;
-	/* Unique per load: a wedged unload leaves its device behind. */
+	/*
+	 * Numbered within a load of the module. A wedged unload leaves its
+	 * device behind; the engine then needs a restart anyway, and until
+	 * then a reload finds the name taken and the level unavailable.
+	 */
 	err = dev_set_name(vdev, "perf.%u", atomic_inc_return(&ane_perf_vdev_seq));
 	if (!err)
 		err = device_add(vdev);
