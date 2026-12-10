@@ -174,6 +174,126 @@ clients. Out of scope: system sleep with a level held. The primary use is
 a server that does not sleep; the suspend path releases the level, but no
 sleep/wake cycle was run with it.
 
+## M1 Pro and the sustained-busy policy (0.5.14.8)
+
+**Per-SoC values.** The window, ANE0's DVFS slot and the ANE_SYS report
+entry now come from a per-SoC table. The M1 Pro (T6000) row has the
+M1 Max's values, checked rather than assumed: Apple's J314s and J314c
+DeviceTrees (macOS 13.5) have the same engine node, the clock-control
+window as the power manager's `reg[39]` at `0x285868000` and `ANE_SYS`
+as power-manager device 11 with PMP notification (report entry `0xa`);
+the PMP tables that m1n1 copies into both machines' pmp node have a
+byte-identical `ANE0` record in DVFS slot 4 and the same `SOC0_ANE_SYS`
+DVFS domain. At probe the driver also checks that the slot holds `ANE0`
+in the running machine's own table.
+
+**Driver-supplied resources (`perf_fixup=1`).** The J314s tree that m1n1
+passes on has neither the `dvfs` window nor the `perf` domain, and its
+`report@a` is disabled and has no phandle (kernel patch 0075 adds only
+the engine). With `perf_fixup=1`, and only when the tree describes
+neither, the driver:
+
+* enables `report@a` with an OF changeset; the platform bus creates the
+  entry's device and pmp-report registers its domain, powered off (the
+  same path the encoder's `report@10` takes at run time);
+* puts a device of its own (`perf.N` below the engine) in that domain
+  with `of_genpd_add_device()` and links the engine to the entry's
+  device;
+* maps the window from the table, non-posted.
+
+Nothing is reported to the PMP and no register is written until a level
+is raised. The entry stays enabled, powered off, until restart:
+disabling it again would remove a domain provider that pmp-report does
+not unregister. A tree that describes the resources (J314c with 0074) is
+used as before, and `perf_state` says which (`source tree` or `fixup`).
+
+**Sustained-busy policy.** `perf_sustain_ms` (default 0) and
+`perf_window_ms` (default 1000, 10-60000), module parameters and sysfs
+files. With a sustain set, a submit raises the level only once the
+engine has been busy that long within the window; until then it runs at
+the boot level and `perf_state` counts it as `deferred`. The busy time is
+the driver's own accounting, the submit-to-completion interval that
+`ane_stats` and fdinfo count, kept in ten buckets of a tenth of the
+window each (a job counts where it completed). The release is unchanged:
+`perf_hold_ms` after the last job. The sustain may be at most nine
+tenths of the window. Last close and system sleep also start a new
+window. With `perf_sustain_ms=0` the policy is 0.5.14.5's busy-queue
+policy.
+
+**Measured on the M1 Max (J314c, 2026-12-10, one lab boot of the 7.3.7
+lab kernel whose early overlay describes the resources; face pipeline
+programs, outputs compared byte for byte on every call; v2 energy, mJ per
+call; three rotated rounds unless noted).** 0.5.14.8 against 0.5.14.7 in
+the same boot, back-to-back calls:
+
+| Model, mode | p50 ms 0.5.14.7 / 0.5.14.8 | Device ms | Above idle 0.5.14.7 / 0.5.14.8 |
+|---|---|---:|---|
+| Recognizer, boot level | 16.75 / 17.10 | 11.90 | 57 / 54 |
+| Recognizer, fixed level 5 | 11.65 / 11.63 | 7.22 | 69 / 69 |
+| Recognizer, busy-queue (hold 50 ms) | 11.38 / 11.63 | 7.22 | 76 / 68 |
+| Detector, boot level | 26.41 / 26.84 | 19.9 | 64 / 71 |
+| Detector, fixed level 5 | 15.00 / 15.28 | 9.77 | 89 / 87 |
+| Detector, busy-queue (hold 50 ms) | 14.68 / 14.70 | 9.77 | 88 / 87 |
+
+The differences are within the run-to-run spread (the first runs of the
+boot were still settling). Sustained-busy policy, back-to-back calls: with
+`perf_sustain_ms` 100 the first 9 recognizer calls run at the boot level,
+with 300 the first 26; after that it matches the busy-queue policy
+(recognizer p50 11.6 ms, 72 mJ above idle; detector 14.6-14.8 ms, 93 mJ).
+Bursts of 3 recognizer (2 detector) calls every 2 s: the busy-queue policy
+raises for every burst (p50 14.9 / 22.3 ms, the first call of a burst
+21.4 / 25.7 ms), the sustained policy (100 ms) never raises (19.6 / 29.5 ms,
+the boot level's numbers); energy per call is within the noise at these
+gaps. Stress: 3,070 raise/release cycles with the sustained policy and
+3,074 through the driver-supplied resources (a lab build that takes that
+path even though the tree describes them; it also matched the tree path's
+latency and device time), every output exact, raise at most 8.8 ms,
+release at most 12.0 ms, no wedge, DART fault or kernel warning.
+
+**Measured on the M1 Pro (J314s, 2026-12-10, 7.3.7 plus4, firmware tree
+plus 0075, `perf_fixup=1`).** First raise: clock control on, command
+`0x80000055`, release `0x80000000`, about 5.5 ms each way, the same as on
+the M1 Max. Kit runs, 20 s each, outputs exact:
+
+| Program | p50 ms boot level | p50 ms level 5 | device ms per job |
+|---|---:|---:|---|
+| Recognizer (v10s) | 10.45 | 4.64 | 8.97 -> 3.55 |
+| Detector (fullsci, two jobs per call) | 23.59 | 8.13 | 10.1 -> 3.2 |
+
+On this engine level 5 takes 2.3-3 times less device time, more than on
+the M1 Max (1.6-2 times). Through a machine-learning service on the same
+laptop, public inputs, 24 sequential CLIP image calls (130 jobs each) or
+48 face calls per block, three rotated rounds; incremental system energy
+per image (SMC total system power above the block's idle):
+
+| Workload, mode | p50 s | ANE ms per image | J per image above idle | J per image gross |
+|---|---:|---:|---:|---:|
+| CLIP, boot level | 2.41 | 917 | 8.4 | 23.7 |
+| CLIP, busy-queue, hold 250 ms | 1.55 | 337 | 9.4 | 19.9 |
+| CLIP, sustained 300 ms of 1 s, hold 250 ms | 1.56 | 345 | 9.5 | 20.0 |
+| CLIP, fixed level 5 | 1.52 | 337 | 9.3 | 19.9 |
+| Faces, boot level | 0.065 | 36 | 0.64 | 1.52 |
+| Faces, busy-queue, hold 50 ms | 0.035 | 12 | 0.45 | 1.11 |
+| Faces, sustained 300 ms of 1 s, hold 250 ms | 0.039 | 16 | 0.48 | 1.22 |
+
+CLIP's host-side work (attention and activations on the CPU) limits the
+end-to-end gain to 36 %; above idle it costs about 1 J (12 %) more per
+image, and less in total. Face calls get faster and use less energy above
+idle as well. Sporadic calls (two rounds): one face call every 3 s takes
+0.104 s at the boot level, 0.083 s with the busy-queue policy (a raise and
+release per call) and 0.098 s with the sustained policy (never raised);
+one CLIP image every 5 s takes 2.50 s, 1.61 s and 1.91 s (the sustained
+policy raises about 45 jobs into each image). Energy at these gaps is
+within the noise (about ±3 J per CLIP image). The hardware video encoder's
+1080p encode time did not change with the engine's level held (7.0-7.3 vs
+6.9-7.6 ms per frame, same output), and the camera detector's inference time
+stayed at 23-28 ms throughout.
+
+On that laptop the setting chosen is `perf_fixup=1 perf_level=5
+perf_sustain_ms=300 perf_window_ms=1000 perf_hold_ms=250`: backlogs get
+level 5 with one raise each, single face calls stay at the boot level (see
+the [decision](decisions/261210-140000-01-ane-perf-t6000.md)).
+
 ## Per-client usage (fdinfo, 0.5.14.7)
 
 The driver implements the DRM client usage stats
