@@ -56,7 +56,8 @@ instructions per 1000 cycles is latency-bound, and its cluster asks for
 `lat_kbps`. Compute-bound code (sha256: ~1 miss and several instructions
 per cycle) and cache-resident code never look like that; a dependent load
 chain retires a few instructions per 200 ns. The counter exists only while
-the rule is on; a counter perf could not schedule (it stops counting) is
+the PMP runs, in `mode=auto`, with the rule on (machines without the PMP
+running keep 0058's two counters per CPU); a counter perf could not schedule (it stops counting) is
 never read as "no instructions".
 
 **Requests.** A cluster asks for `bw_kbps` while it has `min_cpus`
