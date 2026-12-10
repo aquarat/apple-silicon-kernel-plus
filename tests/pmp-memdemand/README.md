@@ -62,7 +62,9 @@ thread moving between one CPU per cluster every 50 ms: does the request
 follow?), `matvec` (f16 GEMV on all CPUs, 117 MB of weights per step,
 memory-bound like llama.cpp token generation), `matvec1` (one thread),
 `pipe` (context-switch cost on one CPU: the price of the task policy's
-probe).
+probe), `chase` and `chase-e` (one dependent DRAM load at a time on a P or
+an E core, 256 MiB: latency-bound at 1-3 L1D misses per 1000 cycles, which
+only 0059's latency rule sees; `ns_load` per load).
 
 Tool notes: `stream` times each repetition from the earliest thread start
 to the latest thread end (the first version timed thread 0 only and could

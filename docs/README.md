@@ -74,6 +74,7 @@ changed (pins, release ordering, the dropped 0040, configs, checks) is in
 | `0056-soc-apple-cpu-memvote-Let-user-space-mark-tasks-and-.patch` | PMP: user-space hints (`hint=1`) | [pmp-memdemand-hints.md](pmp-memdemand-hints.md) |
 | `0057-soc-apple-cpu-memvote-Add-the-requests-fabric-DRAM-p.patch` | PMP: fabric/DRAM power in the energy model (`em=1`) | [pmp-memdemand-energy-model.md](pmp-memdemand-energy-model.md) |
 | `0058-soc-apple-cpu-memvote-Use-the-measured-PMP-timing-le.patch` | PMP: measured timing, E-cluster handling and power defaults | [pmp-memdemand.md](pmp-memdemand.md#measured-pmp-behaviour-0058) |
+| `0059-soc-apple-cpu-memvote-Judge-short-bursts-and-memory-.patch` | PMP: `mode=auto` also sees memory latency (pointer chasing) and short bursts | [pmp-memvote-bursts-latency.md](pmp-memvote-bursts-latency.md) |
 | `0060-rust-drm-Let-drivers-print-client-usage-statistics-i.patch` | Rust DRM: driver hook for fdinfo usage keys | [asahi-gpu-fdinfo.md](asahi-gpu-fdinfo.md) |
 | `0061-rust-drm-gem-shmem-Report-residency-to-fdinfo-memory.patch` | Rust DRM shmem: `drm-resident-memory` | [asahi-gpu-fdinfo.md](asahi-gpu-fdinfo.md) |
 | `0062-drm-asahi-Report-per-client-engine-time-and-memory-i.patch` | asahi: per-client engine time and memory in fdinfo | [asahi-gpu-fdinfo.md](asahi-gpu-fdinfo.md) |

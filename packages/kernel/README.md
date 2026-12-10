@@ -327,6 +327,19 @@ M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
   Measured numbers in
   [docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#measured-pmp-behaviour-0058).
 
+### Memory latency and short bursts in `mode=auto`, patch 0059
+
+- 0059: `apple-cpu-memvote`'s default policy also asks for CPUs that miss
+  the L1D at least `lat_mpkc` (1) times per 1000 cycles while retiring
+  fewer than `lat_ipkc` (250) instructions per 1000 cycles (a dependent
+  DRAM load chain, which the 10-miss bandwidth rule never sees; a third
+  PMU counter per CPU, instructions), and judges CPUs busy for less than
+  `busy_pct` that ran `burst_kcyc` (2000) thousand cycles in a period.
+  Both 0 give back 0058's policy. M1 Max: pointer chase 202 -> 106 ns per
+  load (116 with the PMP not running), 5 ms bursts 20 -> 22 GB/s, no cost
+  at idle or under sha256.
+  [docs/pmp-memvote-bursts-latency.md](../../docs/pmp-memvote-bursts-latency.md).
+
 ### Backports from mainline, patch 0040 (retired in 7.3.7)
 
 - 0040 (7.3.4 `plus7` to `plus9`; dropped in 7.3.7 `plus1`, whose base
