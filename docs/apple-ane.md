@@ -174,6 +174,52 @@ clients. Out of scope: system sleep with a level held. The primary use is
 a server that does not sleep; the suspend path releases the level, but no
 sleep/wake cycle was run with it.
 
+## M1 Pro and the sustained-busy policy (0.5.14.8)
+
+**Per-SoC values.** The window, ANE0's DVFS slot and the ANE_SYS report
+entry now come from a per-SoC table. The M1 Pro (T6000) row has the
+M1 Max's values, checked rather than assumed: Apple's J314s and J314c
+DeviceTrees (macOS 13.5) have the same engine node, the clock-control
+window as the power manager's `reg[39]` at `0x285868000` and `ANE_SYS`
+as power-manager device 11 with PMP notification (report entry `0xa`);
+the PMP tables that m1n1 copies into both machines' pmp node have a
+byte-identical `ANE0` record in DVFS slot 4 and the same `SOC0_ANE_SYS`
+DVFS domain. At probe the driver also checks that the slot holds `ANE0`
+in the running machine's own table.
+
+**Driver-supplied resources (`perf_fixup=1`).** The J314s tree that m1n1
+passes on has neither the `dvfs` window nor the `perf` domain, and its
+`report@a` is disabled and has no phandle (kernel patch 0075 adds only
+the engine). With `perf_fixup=1`, and only when the tree describes
+neither, the driver:
+
+* enables `report@a` with an OF changeset; the platform bus creates the
+  entry's device and pmp-report registers its domain, powered off (the
+  same path the encoder's `report@10` takes at run time);
+* puts a device of its own (`perf.N` below the engine) in that domain
+  with `of_genpd_add_device()` and links the engine to the entry's
+  device;
+* maps the window from the table, non-posted.
+
+Nothing is reported to the PMP and no register is written until a level
+is raised. The entry stays enabled, powered off, until restart:
+disabling it again would remove a domain provider that pmp-report does
+not unregister. A tree that describes the resources (J314c with 0074) is
+used as before, and `perf_state` says which (`source tree` or `fixup`).
+
+**Sustained-busy policy.** `perf_sustain_ms` (default 0) and
+`perf_window_ms` (default 1000, 10-60000), module parameters and sysfs
+files. With a sustain set, a submit raises the level only once the
+engine has been busy that long within the window; until then it runs at
+the boot level and `perf_state` counts it as `deferred`. The busy time is
+the driver's own accounting, the submit-to-completion interval that
+`ane_stats` and fdinfo count, kept in ten buckets of a tenth of the
+window each (a job counts where it completed). The release is unchanged:
+`perf_hold_ms` after the last job. The sustain may be at most nine
+tenths of the window. Last close and system sleep also start a new
+window. With `perf_sustain_ms=0` the policy is 0.5.14.5's busy-queue
+policy.
+
 ## Per-client usage (fdinfo, 0.5.14.7)
 
 The driver implements the DRM client usage stats

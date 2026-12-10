@@ -423,6 +423,7 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	struct drm_gem_object *btsp = NULL;
 	struct ane_bo *bo;
 	struct ane_request req;
+	u64 job_ns = 0;
 	int err;
 
 	memset(&req, 0, sizeof(req));
@@ -510,7 +511,8 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	 * stats=0 makes this no-op. engine_lock serializes the producer
 	 * for this driver, so the union rule reduces to (end - start).
 	 * The submitting file's fdinfo counters take the same two
-	 * timestamps. */
+	 * timestamps, and so does the performance level's busy window
+	 * (its own when stats=0). */
 	uint64_t stats_ticket = 0;
 	uint64_t stats_submit_ns = 0;
 	if (stats) {
@@ -519,6 +521,8 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 					       &ane->stats_ring,
 					       stats_submit_ns, req.td_count);
 		ane_file_begin(af, stats_submit_ns);
+	} else if (ane_perf_counting(ane)) {
+		stats_submit_ns = ktime_get_ns();
 	}
 	err = ane_tm_execute(ane, &req);
 	if (stats) {
@@ -528,11 +532,16 @@ static int ane_submit(struct drm_device *drm, void *data, struct drm_file *file)
 				   stats_ticket, stats_end_ns,
 				   err ? (uint32_t)err : 0u,
 				   ane->last_tmst);
+		if (stats_end_ns > stats_submit_ns)
+			job_ns = stats_end_ns - stats_submit_ns;
+	} else if (stats_submit_ns) {
+		job_ns = ktime_get_ns() - stats_submit_ns;
 	}
 
 unlock:
-	/* Restart the release hold (no-op when no level is requested). */
-	ane_perf_done(ane);
+	/* Count the busy time and restart the release hold (no-ops when no
+	 * level is requested). */
+	ane_perf_done(ane, job_ns);
 	mutex_unlock(&ane->engine_lock);
 put:
 	drm_gem_object_put(btsp);
