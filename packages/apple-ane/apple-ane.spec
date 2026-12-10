@@ -2,12 +2,13 @@
 %global debug_package %{nil}
 Name:           apple-ane
 Version:        0.5.14.8
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Opt-in M1 Pro and Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
 Source0:        %{name}-%{version}.tar.xz
 BuildArch:      noarch
+BuildRequires:  systemd-rpm-macros
 Requires:       dkms
 Requires:       make
 Requires:       gcc
@@ -40,6 +41,10 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_unitdir}/apple-ane-j314s.service
 
 %changelog
+* Thu Dec 10 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.8-2
+- Build-require systemd-rpm-macros: COPR's build root does not define
+  %%{_unitdir} without it (0.5.14.7-1 and 0.5.14.8-1 failed there).
+
 * Thu Dec 10 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.8-1
 - Performance level on the M1 Pro (T6000) as well: per-SoC level resources,
   and with perf_fixup=1 the driver supplies them when the device tree lacks
