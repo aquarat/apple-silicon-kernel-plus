@@ -6,7 +6,7 @@ CC ?= gcc
 CFLAGS ?= -O3 -Wall -Wextra
 MATVEC_ARCH ?= -march=armv8.2-a+fp16fml
 LDLIBS = -pthread
-PROGS = stream membursts migrate matvec pipebench
+PROGS = stream membursts migrate matvec pipebench chase
 
 all: $(PROGS)
 

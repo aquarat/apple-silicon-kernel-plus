@@ -11,7 +11,7 @@
 #                   [-p policies.conf] [-w workload,workload,...] [-P policy,...]
 #
 # Workloads: idle stream1 stream1e stream10 sha256x10 bursts bursts-free migrate matvec
-# matvec1 pipe (default: all). Rounds alternate the policy order (forward,
+# matvec1 pipe chase chase-e (default: all). Rounds alternate the policy order (forward,
 # backward, ...) so drift does not favour one policy. Before every policy
 # row all tunables are reset to their values at the start of the run (with
 # the policy switches at mode=auto hint=0 em=0 em_model=static
@@ -22,7 +22,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=results/$(date -u +%Y%m%d-%H%M%S)
 rounds=2 dur=30 settle=10 conf=$here/policies.conf
-workloads="idle stream1 stream1e stream10 sha256x10 bursts bursts-free migrate matvec matvec1 pipe"
+workloads="idle stream1 stream1e stream10 sha256x10 bursts bursts-free migrate matvec matvec1 pipe chase chase-e"
 only=""
 while getopts "o:r:d:s:p:w:P:" o; do
 	case $o in
@@ -178,6 +178,9 @@ run_workload() { # name hintwrap
 	migrate)   $h "$W/migrate" -c "$onepercl" -p 50 -w 2 -d "$dur" ;;
 	matvec)    $h "$W/matvec" -t "$ncpu" -f f16 -d "$dur" ;;
 	matvec1)   $h "$W/matvec" -t 1 -f f16 -c "$pcpu" -d "$dur" ;;
+	# one dependent DRAM load at a time: latency-bound, ~1-3 L1D misses/kcycle
+	chase)     $h "$W/chase" -s 256 -c "$pcpu" -d "$dur" ;;
+	chase-e)   $h "$W/chase" -s 256 -c "$ecpu" -d "$dur" ;;
 	pipe)
 		if command -v perf >/dev/null; then
 			taskset -c "$pcpu" perf bench sched pipe -l 500000

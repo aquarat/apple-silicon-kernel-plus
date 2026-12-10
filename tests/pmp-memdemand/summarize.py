@@ -55,6 +55,10 @@ def workload_metrics(name, text):
                 m["16k_kBs"] = float(vals[-1])
             except ValueError:
                 pass
+    elif name.startswith("chase"):
+        r = re.search(r"ns_per_load " + NUM, text)
+        if r:
+            m["ns_load"] = float(r.group(1))
     elif name == "pipe":
         r = re.search(r"([0-9.]+) usecs/op", text) or re.search(r"usecs_per_op " + NUM, text)
         if r:

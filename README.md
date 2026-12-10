@@ -76,7 +76,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `5d06d9e81445`
 | boot watchdog (opt-in) | 0005 | `apple_wdt.arm_at_boot=1` starts the hardware watchdog when the driver loads; the kernel feeds it until user space takes it over, so a hang resets the machine within 30 s (off by default) | [apple-watchdog-arm-at-boot.md](docs/apple-watchdog-arm-at-boot.md) |
 | GPU use per process | 0060-0062 | `asahi` reports each client's vertex, fragment and compute time (ns) and its GPU memory in `/proc/<pid>/fdinfo`, the standard DRM usage keys GPU monitors read; `asahi.engine_stats=0` turns the timing off | [asahi-gpu-fdinfo.md](docs/asahi-gpu-fdinfo.md) |
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
-| power management (PMP) | 0030-0037, 0045-0058 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); more request policies (tested on M1 Max; task experimental) | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md) |
+| power management (PMP) | 0030-0037, 0045-0059 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); more request policies (tested on M1 Max; task experimental); the default policy also serves memory latency and short bursts | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md), [pmp-memvote-bursts-latency.md](docs/pmp-memvote-bursts-latency.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
 | config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), `CONFIG_HID_APPLE_ACTUATOR=m` (trackpad haptics, new in the 7.3.7 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
 | compressed swap (config) | | zram page access times (`idle <seconds>`) and `block_state`; zswap defaults to zstd (1.36-1.6x denser than lzo on 16K heap pages) | [zram-zswap-config.md](docs/zram-zswap-config.md) |
@@ -124,6 +124,15 @@ memory-bound work. Patches 0030-0037 fix both:
   100, which cut its request time by three quarters at the same bandwidth
   ([pmp-memdemand.md](docs/pmp-memdemand.md); test kit
   [tests/pmp-memdemand](tests/pmp-memdemand/README.md)).
+- **0059, latency and bursts.** With the PMP running, a dependent chain
+  of DRAM loads (pointer chasing) misses the cache too rarely for the
+  bandwidth rule and ran at the lowest fabric/DRAM state: 202 ns per load
+  on an M1 Max, against 116 with the PMP not running. `mode=auto` now also
+  asks for CPUs that miss and retire few instructions (106 ns, ~20 % less
+  energy per load), and judges CPUs that ran a short burst (5 ms bursts
+  20 to 22 GB/s, a thread hopping between clusters 55 to 64 GB/s), with
+  no cost at idle or under compute-bound load
+  ([pmp-memvote-bursts-latency.md](docs/pmp-memvote-bursts-latency.md)).
 
 | SoC | machines | status |
 |---|---|---|

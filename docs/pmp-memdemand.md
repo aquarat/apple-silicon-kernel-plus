@@ -7,6 +7,7 @@
 | builds on | 0030-0034 ([pmp-fabric-dram-requests.md](pmp-fabric-dram-requests.md)), 0045-0049 ([pmp-t6002-t8112.md](pmp-t6002-t8112.md)) |
 | default | `mode=auto`, `hint=0`, `em=0` (the engine is not armed); new: `auto_e_hold=1`, so `mode=auto` drops an E-cluster request after 10 ms instead of 100 ([Decisions](#decisions-2026-12-03)) |
 | tests | [tests/pmp-memdemand/](../tests/pmp-memdemand/README.md) |
+| later | 0059 adds a latency rule and a burst rule to `mode=auto`, on by default ([pmp-memvote-bursts-latency.md](pmp-memvote-bursts-latency.md)) |
 | status | two hardware test rounds on an M1 Max ([Testing](#testing)). `auto` (default) and hints: ready. `cpufreq`: works, not better than `auto`. `task`: **experimental** (costs ~3 % per context switch). `em=1`: no measurable effect |
 
 ## What it does
