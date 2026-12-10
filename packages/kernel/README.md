@@ -337,7 +337,7 @@ M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
   `busy_pct` that ran `burst_kcyc` (2000) thousand cycles in a period.
   Both 0 give back 0058's policy. M1 Max: pointer chase 202 -> 106 ns per
   load (116 with the PMP not running), 5 ms bursts 20 -> 22 GB/s, no cost
-  at idle or under sha256.
+  at idle or under sha256. First in `plus5`.
   [docs/pmp-memvote-bursts-latency.md](../../docs/pmp-memvote-bursts-latency.md).
 
 ### Backports from mainline, patch 0040 (retired in 7.3.7)
