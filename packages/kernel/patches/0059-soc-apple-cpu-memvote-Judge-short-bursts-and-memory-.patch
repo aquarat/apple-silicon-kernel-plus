@@ -52,11 +52,11 @@ the time).
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
 ---
- drivers/soc/apple/cpu-memvote.c | 271 ++++++++++++++++++++++++++++----
- 1 file changed, 240 insertions(+), 31 deletions(-)
+ drivers/soc/apple/cpu-memvote.c | 269 ++++++++++++++++++++++++++++----
+ 1 file changed, 238 insertions(+), 31 deletions(-)
 
 diff --git a/drivers/soc/apple/cpu-memvote.c b/drivers/soc/apple/cpu-memvote.c
-index 8702416e9..71642903b 100644
+index 8702416e9..a050f22e6 100644
 --- a/drivers/soc/apple/cpu-memvote.c
 +++ b/drivers/soc/apple/cpu-memvote.c
 @@ -14,7 +14,12 @@
@@ -385,7 +385,7 @@ index 8702416e9..71642903b 100644
  		delay = HZ;
  		goto out;
  	}
-@@ -315,22 +478,59 @@ static void memvote_work(struct work_struct *work)
+@@ -315,22 +478,57 @@ static void memvote_work(struct work_struct *work)
  	cpus_read_lock();
  	for_each_online_cpu(cpu) {
  		int c = per_cpu_ptr(mv->cpu, cpu)->cluster;
@@ -409,8 +409,8 @@ index 8702416e9..71642903b 100644
 +	 * A cluster asks for bw_kbps while it has min_cpus bandwidth-bound
 +	 * CPUs and keeps the request in place for its hold time after the
 +	 * last such period (0034's rule); otherwise it asks for lat_kbps while
-+	 * it has latency-bound CPUs, kept likewise; then for nothing. The hold
-+	 * is hold_ms, or e_hold_ms for efficiency clusters.
++	 * it has latency-bound CPUs and for its hold time after them; then for
++	 * nothing. The hold is hold_ms, or e_hold_ms for efficiency clusters.
 +	 */
  	for (i = 0; i < mv->n_cl; i++) {
  		struct memvote_cluster *c = &mv->cl[i];
@@ -442,17 +442,15 @@ index 8702416e9..71642903b 100644
 +			want = READ_ONCE(bw_kbps);
 +		else if (in_bw)
 +			continue;	/* held: the request in place stays */
-+		else if (lat_now)
++		else if (lat_now || in_lat)	/* also below an expired bandwidth hold */
 +			want = READ_ONCE(lat_kbps);
-+		else if (in_lat)
-+			continue;
 +		else
 +			want = 0;
 +		memvote_set_kbps(mv, c, want);
  	}
  out:
  	mutex_unlock(&mv->lock);
-@@ -365,8 +565,10 @@ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, cha
+@@ -365,8 +563,10 @@ static ssize_t stats_show(struct device *dev, struct device_attribute *attr, cha
  		struct memvote_cluster *c = &mv->cl[i];
  		u64 ms = c->ms_high + (c->high ? ktime_ms_delta(ktime_get(), c->t_high) : 0);
  
@@ -465,7 +463,7 @@ index 8702416e9..71642903b 100644
  	}
  	n += sysfs_emit_at(buf, n, "pmu %d pmp %d\n", mv->have_pmu,
  			   apple_pmp_dvfs_ready(mv->report));
-@@ -408,6 +610,8 @@ static void memvote_free(struct memvote *mv)
+@@ -408,6 +608,8 @@ static void memvote_free(struct memvote *mv)
  			perf_event_release_kernel(mc->cyc);
  		if (mc->miss)
  			perf_event_release_kernel(mc->miss);
@@ -474,7 +472,7 @@ index 8702416e9..71642903b 100644
  	}
  }
  
-@@ -473,6 +677,11 @@ static int memvote_probe(struct platform_device *pdev)
+@@ -473,6 +675,11 @@ static int memvote_probe(struct platform_device *pdev)
  
  		mc->cyc = memvote_counter(cpu, M1_PMU_CORE_ACTIVE_CYCLE);
  		mc->miss = memvote_counter(cpu, M1_PMU_L1D_CACHE_MISS_LD);
