@@ -97,8 +97,8 @@ fi
   check against a flag build with kernel patch 0081. The board stays refused:
   it is in neither validated.txt nor candidates.txt, as the PMP has never run
   on one. Output for every other board is byte-identical to 1.1's.
-- The t6002 tree gets 64 KiB of free space: without it m1n1 has almost none
-  left after the PMP's tunables, and stops when it runs out.
+- The t6002 tree gets 64 KiB of free space: without it the PMP's tunables
+  overflow m1n1's buffer, and m1n1 stops.
 - Tests: the t6002 flag build, and refusals for trees pmp-dtb cannot read
   unambiguously.
 

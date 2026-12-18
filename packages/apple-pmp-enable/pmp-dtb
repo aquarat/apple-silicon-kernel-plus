@@ -65,9 +65,9 @@ DIES = {"apple,t6002": 2}
 
 # Free space to leave at the end of the patched tree. m1n1 works in a buffer
 # of the tree's size plus 96 KiB. On an M1 Ultra its own additions take about
-# 76 KB of that and the PMP's tunables another 22 KB, which left 402 bytes in
-# a replay (docs/pmp-t6002-t8112.md); when it runs out, m1n1 stops and the
-# machine does not boot. The padding counts as part of the tree's size.
+# 76 KB of that and the PMP's tunables 22-29 KB: too much, by a replay
+# (docs/pmp-t6002-t8112.md). When it runs out, m1n1 stops and the machine does
+# not boot. The padding counts as part of the tree's size.
 PAD = {"apple,t6002": 65536}
 
 FDT_MAGIC = 0xD00DFEED
