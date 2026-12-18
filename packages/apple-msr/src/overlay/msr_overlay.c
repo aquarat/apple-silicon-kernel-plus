@@ -5,10 +5,15 @@
  * bind without a new boot image.
  *
  * The nodes are the Asahi Linux 7.3 tree's t600x-dieX.dtsi msr0 nodes
- * (msr@40b000000, iommu@40b200000) for die 0, with one correction: that
- * tree gives the MSR interrupts 1185/1187 and its DART 1186, but the
- * hardware uses 1085/1087 and 1086 (Apple's device tree for t6001; with
- * 1185 no completion interrupt ever arrives):
+ * (msr@40b000000, iommu@40b200000) for die 0, with two corrections from
+ * Apple's device tree for t6001:
+ *  - that tree gives the MSR interrupts 1185/1187 and its DART 1186, but the
+ *    hardware uses 1085/1087 and 1086 (with 1185 no completion interrupt
+ *    ever arrives);
+ *  - that tree lists "apple,t6000-dart" first for the DART, but this one is
+ *    of the t8110 type (like the AVD's), whose registers sit elsewhere.
+ *    Driven as a t6000 DART it never gets a page table and its streams stay
+ *    disabled, so no job completes:
  *
  *   msr@40b000000 {
  *       compatible = "apple,t6000-msr";
@@ -21,7 +26,7 @@
  *       power-domains = <&ps_msr0>, <&ps_msr0_ase_core>;
  *   };
  *   msr_dart0: iommu@40b200000 {
- *       compatible = "apple,t6000-dart", "apple,t8110-dart";
+ *       compatible = "apple,t8110-dart";
  *       reg = <0x4 0xb200000 0x0 0x4000>;
  *       interrupts = <AIC_IRQ 0 1086 4>;
  *       power-domains = <&ps_msr0>;
@@ -153,6 +158,7 @@ static const char * const msr_irq_names[] = { "base", "piodma" };
 struct msr_ov_soc {
 	const char *msr_name, *dart_name, *msr_compat;
 	const char *dart_compat[2];
+	unsigned int n_dart_compat;
 	u32 msr_reg[12], dart_reg[4];
 	u32 irq_base, irq_piodma, irq_dart;
 	const char *pd_block, *pd_report, *pd_ase;
@@ -161,7 +167,8 @@ struct msr_ov_soc {
 static const struct msr_ov_soc msr_ov_t600x = {
 	.msr_name = "msr@40b000000", .dart_name = "iommu@40b200000",
 	.msr_compat = "apple,t6000-msr",
-	.dart_compat = { "apple,t6000-dart", "apple,t8110-dart" },
+	/* not "apple,t6000-dart": that selects another register layout */
+	.dart_compat = { "apple,t8110-dart" }, .n_dart_compat = 1,
 	.msr_reg = { 0x4, 0x0b000000, 0x0, 0x28000, 0x4, 0x0b210000, 0x0, 0x4000,
 		     0x4, 0x0b204000, 0x0, 0x4000 },
 	.dart_reg = { 0x4, 0x0b200000, 0x0, 0x4000 },
@@ -173,7 +180,7 @@ static const struct msr_ov_soc msr_ov_t600x = {
 static const struct msr_ov_soc msr_ov_t8112 = {
 	.msr_name = "msr@263000000", .dart_name = "iommu@263200000",
 	.msr_compat = "apple,t8112-msr",
-	.dart_compat = { "apple,t8112-dart", "apple,t8110-dart" },
+	.dart_compat = { "apple,t8112-dart", "apple,t8110-dart" }, .n_dart_compat = 2,
 	.msr_reg = { 0x2, 0x63000000, 0x0, 0x28000, 0x2, 0x63210000, 0x0, 0x4000,
 		     0x2, 0x63204000, 0x0, 0x4000 },
 	.dart_reg = { 0x2, 0x63200000, 0x0, 0x4000 },
@@ -292,7 +299,7 @@ static int __init msr_overlay_init(void)
 	}
 	n = aic_spec(dart_irq, icells, d->irq_dart);
 	ret = of_changeset_add_prop_string_array(&ocs, dart, "compatible", d->dart_compat,
-						 ARRAY_SIZE(d->dart_compat));
+						 d->n_dart_compat);
 	ret = ret ?: of_changeset_add_prop_u32_array(&ocs, dart, "reg", d->dart_reg,
 						     ARRAY_SIZE(d->dart_reg));
 	ret = ret ?: of_changeset_add_prop_u32(&ocs, dart, "interrupt-parent", aic_ph);
