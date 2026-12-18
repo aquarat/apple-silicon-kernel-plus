@@ -15,8 +15,8 @@ image (boot.bin).
   pmp-dtb digest DTB                            maintainers: the structural digest of a tree
   pmp-dtb bootbin [--m1n1 FILE] BOOTBIN         the trees inside BOOTBIN: board, sha256, PMP alias
 
-What -DAPPLE_USE_PMP does on t6000/t6001 (t600x-common.dtsi, t600x-die0.dtsi,
-t600x-dieX.dtsi):
+What -DAPPLE_USE_PMP does on t6000/t6001/t6002 (t600x-common.dtsi,
+t600x-die0.dtsi, t600x-dieX.dtsi):
   1. it adds the alias  pmp = "/soc/pmp@..."  which is what makes m1n1's
      dt_set_pmp() copy the PMP's tunables from Apple's device tree into the
      node and set it "okay";
@@ -34,6 +34,12 @@ is that entry's parent. `check` compares the result with a flag build; a
 version that also moved the IOMMUs and mailboxes failed it, which is how
 MOVED was pinned down.
 
+t6002 (M1 Ultra) has one /soc@... node per die. The PMP and its report table
+are on die 0 and cover both dies: the entries of die 1's display controllers
+are in the same table. Die 1's MSR scalers have no entry and stay on PMGR, as
+in the flag build (0081). check, digest and patch handle such trees; whether
+a board may be patched is still only up to the validated list.
+
 Needs fdtget/fdtput (package dtc).
 """
 import argparse
@@ -46,12 +52,16 @@ import sys
 import tempfile
 
 # Devices in the kernel's #ifdef APPLE_USE_PMP blocks, by SoC (root
-# compatible). Check against the source for every new kernel series; t6002
-# (a second die) and t8112 need more than this list and are not supported.
+# compatible). Check against the source for every new kernel series; t8112
+# needs more than this list and is not supported.
 MOVED = {
     "apple,t6000": ("dcp@", "isp@", "avd@", "msr@"),
     "apple,t6001": ("dcp@", "isp@", "avd@", "msr@"),
+    "apple,t6002": ("dcp@", "isp@", "avd@", "msr@"),
 }
+
+# The number of dies, and so of /soc nodes, where it is not one.
+DIES = {"apple,t6002": 2}
 
 FDT_MAGIC = 0xD00DFEED
 
@@ -117,41 +127,62 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def soc_nodes(t):
+    """The /soc node, or one /soc@... per die."""
+    return ["/" + c for c in t.children("/") if c == "soc" or c.startswith("soc@")]
+
+
 def patch_tree(src, dst):
     """Apply the PMP fixup to a copy of src at dst. Returns the moves made."""
     shutil.copyfile(src, dst)
     t = Tree(dst)
-    socs = t.children("/soc")
-    pmp = [c for c in socs if c.startswith("pmp@")]
-    rep = [c for c in socs if c.startswith("pmp_report@")]
+    socs = soc_nodes(t)
+    devs = [f"{s}/{c}" for s in socs for c in t.children(s)]
+    pmp = [n for n in devs if n.split("/")[2].startswith("pmp@")]
+    rep = [n for n in devs if n.split("/")[2].startswith("pmp_report@")]
     if len(pmp) != 1 or len(rep) != 1:
         raise Refused(f"{src}: no single pmp@/pmp_report@ node under /soc: this tree has no PMP")
-    pmp, rep = "/soc/" + pmp[0], "/soc/" + rep[0]
+    pmp, rep = pmp[0], rep[0]
     compat = compatible(dst)
     family = [c for c in compat if c in MOVED]
     if not family:
-        raise Refused(f"{src}: SoC {compat} is not supported (t6000 and t6001 only)")
+        raise Refused(f"{src}: SoC {compat} is not supported (t6000, t6001 and t6002 only)")
     moved_names = MOVED[family[0]]
+    if len(socs) != DIES.get(family[0], 1):
+        raise Refused(f"{src}: {len(socs)} /soc nodes, not what a {family[0]} tree has")
     if t.get("/aliases", "pmp", "s"):
         raise Refused(f"{src}: already has a pmp alias (patched before, or built with APPLE_USE_PMP)")
 
     nxt = max(t.phandle.values()) + 1
     owner = {v: k for k, v in t.phandle.items()}
-    pds = {n: t.get(n, "power-domains") for n in t.nodes
-           if n.startswith("/soc/") and n.count("/") == 2 and n.split("/")[2].startswith(moved_names)}
+    pds = {n: t.get(n, "power-domains") for n in devs if n.split("/")[2].startswith(moved_names)}
 
-    fdt("fdtput", "-t", "s", dst, "/aliases", "pmp", pmp)
-    moved = []
+    entries = []
     for e in t.children(rep):
-        en = f"{rep}/{e}"
-        parent = t.get(en, "power-domains")
-        if not parent or len(parent.split()) != 1:
-            continue
-        parent = int(parent, 16)
+        parent = t.get(f"{rep}/{e}", "power-domains")
+        if parent and len(parent.split()) == 1:
+            entries.append((f"{rep}/{e}", int(parent, 16)))
+
+    plan = []
+    for en, parent in entries:
         users = [(n, pd.split()) for n, pd in sorted(pds.items())
                  if pd and int(pd.split()[0], 16) == parent]
         if not users:
             continue
+        # Entries can share a parent (t6002: three of die 1's display entries,
+        # two of them disabled). The device belongs to the enabled one.
+        same = [e for e, p in entries if p == parent]
+        if len(same) > 1:
+            on = [e for e in same if t.get(e, "status", "s") != "disabled"]
+            if len(on) != 1:
+                raise Refused(f"{src}: cannot tell which of {', '.join(same)} reports {users[0][0]}")
+            if en != on[0]:
+                continue
+        plan.append((en, parent, users))
+
+    fdt("fdtput", "-t", "s", dst, "/aliases", "pmp", pmp)
+    moved = []
+    for en, parent, users in plan:
         ph = t.phandle.get(en)
         if ph is None:
             ph, nxt = nxt, nxt + 1

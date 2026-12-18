@@ -138,7 +138,7 @@ memory-bound work. Patches 0030-0037 fix both:
 |---|---|---|
 | t6000 M1 Pro | MacBook Pro 14"/16" | validated on a 14" (CPU requests, GPU report, encoder vote) |
 | t6001 M1 Max | MacBook Pro 14"/16", Mac Studio | validated on a 14" MacBook Pro; not yet run with the PMP on a Mac Studio |
-| t6002 M1 Ultra | Mac Studio | kernel side added, untested (0045-0049: CPU requests for both dies' clusters, GPU report); the PMP has never been run on a two-die machine, and `apple-pmp-enable` refuses it ([pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md)) |
+| t6002 M1 Ultra | Mac Studio | kernel side added, untested (0045-0049: CPU requests for both dies' clusters, GPU report); the PMP has never been run on a two-die machine; its device tree fixup passes the checks (0081), but `apple-pmp-enable` refuses the board ([pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md)) |
 | t8112 M2 | | not supported: request slots known, request levels not (no provider); in a test its PMP firmware crashed unless the neural engine stayed powered (the 7.3.4 tree now keeps it powered while the PMP runs), and the encoder was slower with the PMP |
 | t8103 M1, M2 Pro/Max/Ultra and later | | not covered (t8103 has an older PMP without Asahi support) |
 

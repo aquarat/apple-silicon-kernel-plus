@@ -212,15 +212,15 @@ Not listed:
 | board | why |
 |---|---|
 | `t6000-j316s`, `t6001-j316c` (16" MacBook Pro), `t6001-j375c` (Mac Studio, M1 Max) | `check` passes on 7.3.4 `plus5`, but the PMP has not been booted on them. One boot with the fixup (as above, with someone able to reach macOS recovery) would validate them. |
-| `t6002-j375d` (Mac Studio, M1 Ultra) | the 7.3.4 source's own `APPLE_USE_PMP` build does not compile (die 1's MSR scalers reference report entries that do not exist); `pmp-dtb` handles one `/soc` only; die 1 has no report entries for its encoders; the PMP has never run on a two-die machine. The kernel side (0045-0049: CPU requests for both dies, the GPU report) is there but untested |
+| `t6002-j375d` (Mac Studio, M1 Ultra) | the PMP has never run on a two-die machine. From 1.2, `pmp-dtb` handles the tree and it passes `check` on 7.3.7 (with kernel patch 0081), but it is not a candidate row either: the first boot would be the first of its kind. Die 1 has no report entries for its encoders. The kernel side (0045-0049: CPU requests for both dies, the GPU report) is there but untested |
 | `t8112` (M2) | the PMP firmware crashed about 80 ms in with the neural engine's power domain off (7.3.4's tree now keeps it on while the PMP runs, which a test here checks), and the encoder was slower with the PMP; 7.3.4 moves the MSR scaler and the GPU there too, which the fixup does not cover (`check` fails); no CPU request levels yet |
 | `t8103` (M1) | an older PMP without Linux support |
 | t602x and later | not tried |
 
 What adding t6002 or t8112 would take is listed in
 [pmp-t6002-t8112.md](pmp-t6002-t8112.md#apple-pmp-enable-on-t6002-and-t8112).
-On 7.3.7 the t6002 flag build still fails the same way. The t8112 flag build
-compiles; a `MOVED` entry of `dcp@`, `display-pipe@`, `gpu@`, `isp@` and
+Asahi's own t6002 flag build still fails on 7.3.7; it builds with this
+project's patch 0081. The t8112 flag build compiles; a `MOVED` entry of `dcp@`, `display-pipe@`, `gpu@`, `isp@` and
 `msr@` would pass `check` against it, but t8112 stays unsupported for the
 reasons above.
 
@@ -340,7 +340,10 @@ is now `video-codec@`).
 - The same file, with the 7.3.7 `plus2` trees (`tests/dtb-7.3.7/`): they
   pass `check` against their flag builds; the rows of `candidates.txt`
   are these trees and their patched digests; `validated.txt` refuses
-  them; t6002 and t8112 stay refused.
+  them; t8112 stays refused. The two-die t6002 tree passes `check`, with
+  die 1's displays on their enabled report entries and its MSR scalers on
+  PMGR, and both lists refuse it; a tree where the report entry is
+  ambiguous, or with the wrong number of `/soc` nodes, is refused.
 - `tests/test_trial.py`: the whole trial on a fake machine (a directory
   with an EFI partition, boot entries, `/proc` and `/sys` files and
   stand-ins for grubby, grub2-editenv, systemctl and journalctl): check and
