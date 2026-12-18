@@ -13,8 +13,8 @@
 # The SRPM carries every source (scripts/make-srpm.sh): Reims, and the Rust
 # crates from `cargo vendor` (the metal2vulkan git dependency included). The
 # build needs no network.
-%global reims_commit 036bd97fbee973a6678a74d421a0bf49f66dc266
-%global reims_date   20261201
+%global reims_commit a11fc4a7ec9cfe78cdc428f714b002e3a31d5d55
+%global reims_date   20261206
 %global reims_short  %(c=%{reims_commit}; echo ${c:0:12})
 %global crate_version 0.1.0
 # apv-gpu-proxy protocol version (APV_PROXY_VERSION in the protocol header;
@@ -23,7 +23,7 @@
 
 Name:           reims-vgpu-backend
 Version:        %{crate_version}^%{reims_date}git%(c=%{reims_commit}; echo ${c:0:7})
-Release:        2%{?dist}
+Release:        1%{?dist}
 Summary:        Reims paravirtual GPU for macOS guests, as a separate process
 # Reims: LICENSE and README say LGPL-3.0-or-later, as does the backend
 # crate's Cargo.toml; the other Reims crates' Cargo.toml say
@@ -139,6 +139,16 @@ grep -q -- '--socket' usage.txt
 %{_libexecdir}/qemu-vmapple/reims-vgpu-backend
 
 %changelog
+* Fri Dec 18 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261206gita11fc4a-1
+- reims-vgpu a11fc4a: two use-after-free fixes. When a GPU allocation ran out
+  of memory, the reclaim could destroy images that the compute dispatch or
+  draw being prepared was already using (its sampled and storage images, its
+  depth/stencil attachment), and the backend crashed in the Vulkan driver or
+  in malloc. macOS 26.6 guests hit both during long UI test runs
+- Compute storage images whose contents are already back in guest memory are
+  kept up to 128 MiB, and heap textures are freed with their object or task,
+  so the driver heap fills less often
+
 * Tue Dec 01 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.1.0^20261201git036bd97-2
 - Packaging only: recommends mesa-honeykrisp-plus
   27.0.0~devel^20261201git574163f or later, the build from aquarat/mesa
