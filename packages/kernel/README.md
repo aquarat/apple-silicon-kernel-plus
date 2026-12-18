@@ -1,9 +1,9 @@
 # packages/kernel
 
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
-`asahi-wip` branch (Linux 7.3.7, commit 5d06d9e81445), not from a kernel
+`asahi-wip` branch (Linux 7.3.8, commit 8e06d4a23bae), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.7-900.asahiwip.plus2 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.8-900.asahiwip.plus2 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -21,8 +21,8 @@ grub entries).
 
 | | what | pinned by |
 |---|---|---|
-| Source0 `linux-7.3.7.tar.xz` | the kernel.org tarball | `LINUX_TARBALL_URL`, `LINUX_TARBALL_SHA256` |
-| `kernel.spec`, scripts, other sources | Fedora's `kernel-7.3.7-200.fc44` SRPM from Koji | `FEDORA_SRPM_URL`, `FEDORA_SRPM_SHA256` |
+| Source0 `linux-7.3.8.tar.xz` | the kernel.org tarball | `LINUX_TARBALL_URL`, `LINUX_TARBALL_SHA256` |
+| `kernel.spec`, scripts, other sources | Fedora's `kernel-7.3.8-200.fc44` SRPM from Koji | `FEDORA_SRPM_URL`, `FEDORA_SRPM_SHA256` |
 | `patch-7.2-redhat.patch` | generated: the [AsahiLinux/linux](https://github.com/AsahiLinux/linux) tree at `ASAHI_COMMIT` plus Fedora's own `patch-7.2-redhat.patch`, as one diff against the tarball | `ASAHI_COMMIT` (a full commit id: the content) |
 | `linux-kernel-test.patch` | `patches/*.patch`, in file name order | this directory |
 | `kernel-*-fedora.config` | Fedora's configs with `configs/asahi-*.config` and `configs/plus-*.config` applied | this directory |
@@ -30,7 +30,7 @@ grub entries).
 This is the layout of `@asahi`'s own SRPMs: their `patch-<major>-redhat.patch`
 is the Asahi tree plus Fedora's patch, and their `kernel.spec` is
 Fedora's with a few settings changed. `make-srpm.sh` makes the same
-changes to Fedora's 7.3.7 spec:
+changes to Fedora's 7.3.8 spec:
 
 - `%define _with_arm64_16k 1`: the 16k variant, which Fedora does not build;
 - `%define pkgrelease`/`specrelease`: this project's release
@@ -343,12 +343,19 @@ M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
   at idle or under sha256. First in `plus5`.
   [docs/pmp-memvote-bursts-latency.md](../../docs/pmp-memvote-bursts-latency.md).
 
+### Fixes from 7.3.9, patches 0090-0094
+
+- 0090-0094: kernel TLS writing into spliced page cache pages, a lockup in
+  `complete_signal()`, two crashes when memory cgroups are removed
+  (`list_lru`, MGLRU) and a use after free in `af_key`. First in 7.3.8
+  `plus2`; drop them when the pinned tree is based on 7.3.9 or later.
+  [docs/backports-7.3.9.md](../../docs/backports-7.3.9.md).
+
 ### Backports from mainline, patch 0040 (retired in 7.3.7)
 
 - 0040 (7.3.4 `plus7` to `plus9`; dropped in 7.3.7 `plus1`, whose base
   has the fix through Fedora's `patch-7.3-redhat.patch`): btrfs verified a whole folio with fs-verity when only part of it
-  had been read (mainline `254e15591ee4`, since 7.4-rc2; not in 7.3.y up
-  to 7.3.7). With 4K blocks in 16K pages, every fs-verity file whose size is
+  had been read (mainline `254e15591ee4`, since 7.4-rc2; in 7.3.y from 7.3.8 on). With 4K blocks in 16K pages, every fs-verity file whose size is
   not a multiple of 16K logged a false `FILE CORRUPTED` error, with the
   hash of a zeroed block, each time it was read into the page cache;
   containerd turns fs-verity on for its image blobs. Reads succeeded.
