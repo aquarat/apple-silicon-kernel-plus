@@ -4,7 +4,7 @@
 # trial boot (docs/pmp-enable.md). Installing it changes nothing.
 
 Name:           apple-pmp-enable
-Version:        1.1
+Version:        1.2
 Release:        1%{?dist}
 Summary:        Opt-in: turn on the power management coprocessor of M1 Pro/Max Macs
 License:        GPL-2.0-only
@@ -92,6 +92,16 @@ fi
 %dir %attr(0700,root,root) %{_sharedstatedir}/%{name}
 
 %changelog
+* Fri Dec 18 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 1.2-1
+- pmp-dtb handles the two-die M1 Ultra tree (t6002-j375d): it passes the
+  check against a flag build with kernel patch 0081. The board stays refused:
+  it is in neither validated.txt nor candidates.txt, as the PMP has never run
+  on one. Output for every other board is byte-identical to 1.1's.
+- The t6002 tree gets 64 KiB of free space: without it the PMP's tunables
+  overflow m1n1's buffer, and m1n1 stops.
+- Tests: the t6002 flag build, and refusals for trees pmp-dtb cannot read
+  unambiguously.
+
 * Sat Dec 05 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 1.1-1
 - Candidate trees (candidates.txt): the 7.3.7-900.asahiwip.plus2 trees of
   t6000-j314s, t6001-j314c and t6001-j375c pass the checks against flag

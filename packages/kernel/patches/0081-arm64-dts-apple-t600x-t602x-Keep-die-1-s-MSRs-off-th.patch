@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 17:42:02 +0000
+Subject: [PATCH] arm64: dts: apple: t600x, t602x: Keep die 1's MSRs off the
+ PMP report
+
+With APPLE_USE_PMP, the MSR scalers take their first power domain from
+the PMP's report table. t600x-dieX.dtsi and t602x-dieX.dtsi are included
+once per die, so on the two-die SoCs the second include references
+pmp_report_msr0_die1 and pmp_report_msr1_die1. Neither exists, and the
+t6002 and t6022 device trees do not build with the flag.
+
+There is nothing to point them at. Apple's device tree for t6002 marks
+the blocks the PMP wants to hear about, and no MSR of die 1 is among
+them; of die 1 only the display controllers are, which have their
+entries in t6002.dtsi. Use the report entries on die 0 only, and leave
+die 1's scalers on their PMGR domains, as without the flag.
+
+Device trees built without APPLE_USE_PMP, and the single-die ones built
+with it, do not change. t6022 is handled the same way because it has the
+same missing labels; its Apple device tree was not checked.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/apple/t600x-dieX.dtsi | 9 +++++----
+ arch/arm64/boot/dts/apple/t602x-dieX.dtsi | 9 +++++----
+ 2 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
+index 6715966b0..8bcd3d292 100644
+--- a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
++++ b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
+@@ -478,8 +478,9 @@ msr@40b000000 {
+ 			     <AIC_IRQ DIE_NO 1087 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "base", "piodma";
+ 		iommus = <&DIE_NODE(msr_dart0) 0>, <&DIE_NODE(msr_dart0) 1>;
+-		#if defined(APPLE_USE_PMP)
+-		power-domains = <&DIE_NODE(pmp_report_msr0)>,
++		/* The PMP has report entries for die 0's scalers only */
++		#if defined(APPLE_USE_PMP) && DIE_NO == 0
++		power-domains = <&pmp_report_msr0>,
+ 				<&DIE_NODE(ps_msr0_ase_core)>;
+ 		#else
+ 		power-domains = <&DIE_NODE(ps_msr0)>,
+@@ -508,8 +509,8 @@ DIE_NODE(msr1): msr@505000000 {
+ 			     <AIC_IRQ DIE_NO 1093 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "base", "piodma";
+ 		iommus = <&DIE_NODE(msr_dart1) 0>, <&DIE_NODE(msr_dart1) 1>;
+-		#if defined(APPLE_USE_PMP)
+-		power-domains = <&DIE_NODE(pmp_report_msr1)>,
++		#if defined(APPLE_USE_PMP) && DIE_NO == 0
++		power-domains = <&pmp_report_msr1>,
+ 				<&DIE_NODE(ps_msr1_ase_core)>;
+ 		#else
+ 		power-domains = <&DIE_NODE(ps_msr1)>,
+diff --git a/arch/arm64/boot/dts/apple/t602x-dieX.dtsi b/arch/arm64/boot/dts/apple/t602x-dieX.dtsi
+index 1a1ed56dc..4e6d5c72e 100644
+--- a/arch/arm64/boot/dts/apple/t602x-dieX.dtsi
++++ b/arch/arm64/boot/dts/apple/t602x-dieX.dtsi
+@@ -486,8 +486,9 @@ msr@40b000000 {
+ 			     <AIC_IRQ DIE_NO 1188 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "base", "piodma";
+ 		iommus = <&DIE_NODE(msr_dart0) 0>, <&DIE_NODE(msr_dart0) 1>;
+-		#if defined(APPLE_USE_PMP)
+-		power-domains = <&DIE_NODE(pmp_report_msr0)>,
++		/* The PMP has report entries for die 0's scalers only */
++		#if defined(APPLE_USE_PMP) && DIE_NO == 0
++		power-domains = <&pmp_report_msr0>,
+ 				<&DIE_NODE(ps_msr0_ase_core)>;
+ 		#else
+ 		power-domains = <&DIE_NODE(ps_msr0)>,
+@@ -516,8 +517,8 @@ DIE_NODE(msr1): msr@491000000 {
+ 			     <AIC_IRQ DIE_NO 1194 IRQ_TYPE_LEVEL_HIGH>;
+ 		interrupt-names = "base", "piodma";
+ 		iommus = <&DIE_NODE(msr_dart1) 0>, <&DIE_NODE(msr_dart1) 1>;
+-		#if defined(APPLE_USE_PMP)
+-		power-domains = <&DIE_NODE(pmp_report_msr1)>,
++		#if defined(APPLE_USE_PMP) && DIE_NO == 0
++		power-domains = <&pmp_report_msr1>,
+ 				<&DIE_NODE(ps_msr1_ase_core)>;
+ 		#else
+ 		power-domains = <&DIE_NODE(ps_msr1)>,
+-- 
+2.56.0
+

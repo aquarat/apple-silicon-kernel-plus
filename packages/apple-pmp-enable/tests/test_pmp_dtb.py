@@ -15,6 +15,7 @@ import importlib.util
 import lzma
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -50,6 +51,9 @@ STOCK737 = {
     "t6001-j314c": "3c25cc934c0100d7317c3bf6be0638f3bb8bcf052d6ec3c818f52eb4c560939f",
     "t6001-j375c": "fde1280d79bf0bf89ba2555bbd1b5ae3c83773abb60a8dd5834b07f081360f18",
 }
+# The two-die tree: passes `check`, but is in neither list.
+T6002_STOCK = "5d362aa0aa63fff5e5441615435068a0623719ad20dc7b605cd2c876548a609b"
+T6002_PATCHED = "642d4104e2d4ea2423fd4fb5a10c72d6f9ee9adb35b09e595231ae9f269aa1e4"
 PATCHED737 = {
     "t6000-j314s": "402614fe63db6a9399f25e3a1be4d173c84b7665955b1462540f6b0f164385f1",
     "t6001-j314c": "f2fb5e7ee28af6f03e850e1a98f646c7d47b7fd5b0969322b245e0dffb26a2ec",
@@ -155,7 +159,7 @@ class DtbTest(unittest.TestCase):
 
     def test_refuses_unsupported_socs_even_unlisted(self):
         # The SoC check holds without the list too (t8112 needs more than MOVED).
-        for b in ("t8112-j473", "t8103-j274", "t6002-j375d"):
+        for b in ("t8112-j473", "t8103-j274"):
             with self.subTest(b):
                 with self.assertRaises(pmp_dtb.Refused):
                     pmp_dtb.patch_tree(self.dtb[b], self.out(b + "-raw.dtb"))
@@ -328,10 +332,83 @@ class Dtb737Test(unittest.TestCase):
         self.assertIn("not a validated board", r.stderr)
 
     def test_unsupported_socs_still_refused(self):
-        for b in ("t6002-j375d", "t8112-j473"):
+        with self.assertRaises(pmp_dtb.Refused):
+            pmp_dtb.patch_tree(self.dtb["t8112-j473"], self.out("t8112-raw.dtb"))
+
+    def test_t6002_matches_flag_build(self):
+        # Two /soc nodes, one PMP on die 0. The flag build needs patch 0081.
+        self.assertEqual(sha(self.dtb["t6002-j375d"]), T6002_STOCK)
+        r = run("check", self.dtb["t6002-j375d"], self.dtb["t6002-j375d.flag"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHECK PASS", r.stdout)
+
+    def test_t6002_moves(self):
+        o = self.out("t6002-raw.dtb")
+        pmp, moved = pmp_dtb.patch_tree(self.dtb["t6002-j375d"], o)
+        self.assertEqual(pmp, "/soc@200000000/pmp@28e700000")
+        self.assertEqual(pmp_dtb.digest(o), T6002_PATCHED)
+        to = {n: e.rsplit("/", 1)[1] for n, _, e in moved}
+        die1 = {n.rsplit("/", 1)[1]: e for n, e in to.items() if n.startswith("/soc@2200000000/")}
+        # Die 1's second display controller shares its parent domain with the
+        # disabled report@35 and report@36; its MSR scalers stay on PMGR.
+        self.assertEqual(die1, {"dcp@289c00000": "report@33", "dcp@28cc00000": "report@34"})
+        self.assertEqual(sum(1 for n in to if "/msr@" in n), 2)
+
+    def test_t6002_has_room_for_m1n1(self):
+        # m1n1's buffer is the tree's size plus 96 KiB, too little here without
+        # the padding. Single-die trees are written as before.
+        for b, pad in (("t6002-j375d", 65536), ("t6001-j375c", 0)):
             with self.subTest(b):
-                with self.assertRaises(pmp_dtb.Refused):
-                    pmp_dtb.patch_tree(self.dtb[b], self.out(b + "-raw.dtb"))
+                o = self.out("padded.dtb")
+                pmp_dtb.patch_tree(self.dtb[b], o)
+                with open(o, "rb") as f:
+                    buf = f.read()
+                _, size, _, strings, _, _, _, _, n_strings = struct.unpack_from(">9I", buf)
+                self.assertEqual(size, len(buf))
+                self.assertEqual(size - strings - n_strings, pad)
+                self.assertEqual(buf[size - pad:], bytes(pad))
+        # and the trees after it in a stage 2 are still found
+        bb = self.out("padded-boot.bin")
+        pmp_dtb.patch_tree(self.dtb["t6002-j375d"], self.out("padded.dtb"))
+        with open(bb, "wb") as f:
+            f.write(os.urandom(4096))
+            for t in (self.out("padded.dtb"), self.dtb["t8112-j473"]):
+                with open(t, "rb") as g:
+                    f.write(g.read())
+            f.write(gzip.compress(b"u-boot"))
+        r = run("bootbin", bb)
+        self.assertEqual([x.split()[0] for x in r.stdout.splitlines()], ["t6002-j375d", "t8112-j473"])
+
+    def test_t6002_is_in_neither_list(self):
+        for lst in (VALIDATED, CANDIDATES):
+            with self.subTest(lst):
+                o = self.out("t6002-listed.dtb")
+                r = run("patch", "--validated", lst, self.dtb["t6002-j375d"], o)
+                self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+                self.assertIn("not a validated board", r.stderr)
+                self.assertFalse(os.path.exists(o))
+
+    def test_refuses_an_ambiguous_report_entry(self):
+        rep = "/soc@200000000/pmp_report@28e3c0000/report@"
+        for what, entry, status in (("two enabled", "35", "okay"), ("none enabled", "34", "disabled")):
+            with self.subTest(what):
+                t, o = self.out("ambiguous.dtb"), self.out("ambiguous-patched.dtb")
+                shutil.copyfile(self.dtb["t6002-j375d"], t)
+                subprocess.run(["fdtput", "-t", "s", t, rep + entry, "status", status], check=True)
+                with self.assertRaisesRegex(pmp_dtb.Refused, "cannot tell which of"):
+                    pmp_dtb.patch_tree(t, o)
+                self.assertIsNone(pmp_dtb.Tree(o).get("/aliases", "pmp", "s"))
+
+    def test_refuses_a_wrong_number_of_dies(self):
+        for b, compat in (("t6002-j375d", ("apple,j375c", "apple,t6001")),
+                          ("t6001-j375c", ("apple,j375d", "apple,t6002"))):
+            with self.subTest(b):
+                t = self.out("dies.dtb")
+                shutil.copyfile(self.dtb[b], t)
+                subprocess.run(["fdtput", "-t", "s", t, "/", "compatible", *compat,
+                                "apple,arm-platform"], check=True)
+                with self.assertRaisesRegex(pmp_dtb.Refused, "/soc nodes, not what"):
+                    pmp_dtb.patch_tree(t, self.out("dies-patched.dtb"))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ t6001-j314c   7.3.7-900.asahiwip.plus2.fc44.aarch64+16k   3c25cc934c0100d7317c3b
 t6001-j375c   7.3.7-900.asahiwip.plus2.fc44.aarch64+16k   fde1280d79bf0bf89ba2555bbd1b5ae3c83773abb60a8dd5834b07f081360f18  67c8f0854f5de1f14e0e6fc653a4a4faf87439ec139f679d081f724b90f1ec71  M1 Max Mac Studio (2022)
 #
 # 7.3.7 trees that pass `check` but are not listed: t6000-j316s, t6001-j316c
-# (16-inch MacBook Pro; no validation machine). t6002-j375d still has no flag
-# build (die 1's MSR scalers reference report entries that do not exist);
+# (16-inch MacBook Pro; no validation machine), and t6002-j375d (M1 Ultra),
+# with a flag build that has kernel patch 0081: left out on purpose, since the
+# PMP has never run on a two-die machine (docs/pmp-t6002-t8112.md).
 # t8112 is not supported (validated.txt).

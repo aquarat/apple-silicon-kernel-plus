@@ -80,6 +80,7 @@ changed (pins, release ordering, the dropped 0040, configs, checks) is in
 | `0062-drm-asahi-Report-per-client-engine-time-and-memory-i.patch` | asahi: per-client engine time and memory in fdinfo | [asahi-gpu-fdinfo.md](asahi-gpu-fdinfo.md) |
 | `0070`–`0074` | H13 resources, J314c stream assignments, explicit-load DART provider and scoped sleep callbacks; the J314c performance-level resources (0074, needs apple-ane 0.5.14.5 or later) | [apple-ane.md](apple-ane.md), [DT sources](ane-device-tree.md) |
 | `0080-arm64-dts-apple-t600x-Fix-the-MSR-interrupt-numbers.patch` | t600x device trees: the MSR scaler's interrupts (off by 100) | [apple-msr.md](apple-msr.md) |
+| `0081-arm64-dts-apple-t600x-t602x-Keep-die-1-s-MSRs-off-th.patch` | t6002/t6022 device trees: `APPLE_USE_PMP` builds (no effect without the flag) | [pmp-t6002-t8112.md](pmp-t6002-t8112.md#the-flag-build-and-pmp-dtb-0081) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)
