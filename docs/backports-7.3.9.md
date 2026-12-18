@@ -37,6 +37,10 @@ the note with both commit ids is added. For each:
 - mainline has no later commit that names it in a `Fixes:` tag (18 December
   2026).
 
+linux-next has a successor for 0091: it changes `next_thread()` itself and
+then reverts the simple fix as no longer needed. 7.3.9 has the simple fix,
+so that is what is carried here.
+
 Considered and left out:
 
 - `c2cadfee5c78` (xfrm reference count underflow) does not apply to 7.3.8 on

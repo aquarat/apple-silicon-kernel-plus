@@ -96,10 +96,11 @@ overlays of 7.3.7 `plus5`.
 
 ## Build checks
 
-On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes:
+On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes (`plus2`;
+`plus1` gave the same results):
 
 - `PREP_CHECK=1 scripts/make-srpm.sh kernel out`: release
-  `7.3.8-900.asahiwip.plus1.fc44`, patches apply, configs pass.
+  `7.3.8-900.asahiwip.plus2.fc44`, patches apply, configs pass.
 - The full `rpmbuild --rebuild` with the 16k config: the same 5734 packaged
   modules as 7.3.7 `plus5`, and the same single compiler warning as 7.3.7
   `plus2` (`asm/io.h`, in code this project does not touch).
