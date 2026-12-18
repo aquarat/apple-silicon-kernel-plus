@@ -29,8 +29,8 @@ Use a recoverable J314c boot with a matching stage-2 tree, a 16 KiB-page
 kernel including 0070–0073, and matching kernel-devel. Install `apple-ane`
 and follow the [DKMS steps](../packages/apple-ane/README.md). DKMS builds
 it for 16K 7.3.4, 7.3.7 and 7.3.8 kernels only (`BUILD_EXCLUSIVE_KERNEL`; 7.3.8
-since 0.5.14.8-3, [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md), not run there
-yet); 7.3.7
+since 0.5.14.8-3, [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md), only loaded there,
+no jobs run); 7.3.7
 was added with the kernel's 7.3.7 rebase (0.5.14.4-2,
 [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md)) and has since run on
 J314c with the `plus1` and `plus2` kernels

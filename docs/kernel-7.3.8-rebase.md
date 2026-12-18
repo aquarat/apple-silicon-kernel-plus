@@ -8,8 +8,8 @@ what is still untested.
 `plus1` was the rebase alone and was only built for tests. `plus2` adds five
 fixes from 7.3.9 ([backports-7.3.9.md](backports-7.3.9.md)) and is the release.
 
-**Status: not booted.** It needs a boot test on hardware
-([release-process.md](release-process.md)) before it is merged.
+**Status: booted and checked on one machine**, a 14-inch M1 Max MacBook Pro
+([Hardware test](#hardware-test)). Thunderbolt has not been tested on it.
 
 ## Pins (`packages/kernel/kernel-plus.conf`)
 
@@ -122,12 +122,41 @@ On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes (`plus2`;
   `t6002-j375d`; the stock and flag trees equal the 7.3.7 ones in its tests,
   and the patched digests of the three candidate boards are the pinned ones.
 
+## Hardware test
+
+18 December 2026, `plus2` built from this branch before 0081 was merged, on a
+14-inch MacBook Pro (M1 Max), as a one-shot boot that returns to the old
+kernel by itself:
+
+- boot, Wi-Fi, NVMe (1 GiB written and read back), Honeykrisp, per-process
+  GPU use in fdinfo, the boot watchdog (0005);
+- a macOS 13.6 guest under KVM: ready in 17 s, hashes on four CPUs and 512 MiB
+  of disk data correct, no panic;
+- the PMP and `apple-cpu-memvote` with 0059's rules;
+- `apple-avd`: 300 H.264 frames bit-exact against software; `apple-ave`: H.264
+  1080p, 60 of 60 frames, 44.3 dB, 6.2 ms per frame with the PMP vote;
+  `apple-ane`: loads and refuses without a Neural Engine node, as designed;
+- a 20-minute mixed soak without an error: 31,900 memory cgroups created and
+  removed in nested pairs, 766,000 `execve()` calls under signals, 21,000
+  reflink copies of files being written with compression and compared, 214
+  bit-exact decodes, 24 guests one after the other, GPU load and Wi-Fi;
+- no kernel warning that the same machine had not logged with 7.3.7, where
+  the late DART probe (`iommu.c:656`) appears on some boots too.
+
+Two things looked wrong and are not new: stock ffmpeg's `h264_v4l2m2m` crashes
+on 1080-line input (with 1088 lines it works), and `apple-ave`'s HEVC output
+does not decode and logs DART stream 1 faults on this laptop. A boot of
+7.3.7 `plus4` with the same driver source, firmware files and commands
+behaved the same, and the H.264 and HEVC output was byte-identical on both
+kernels.
+
 ## Not done
 
-- No boot on hardware: Thunderbolt networking and tunnelled PCIe, the
-  10GbE port, KVM macOS guests, the PMP requests and GPU report, the DKMS
-  modules and the Neural Engine path are untested on 7.3.8. The Thunderbolt
-  fixup needs a USB4 v2 or Thunderbolt 5 cable to make a difference.
+- Not tested on 7.3.8: Thunderbolt networking and its link speeds, tunnelled
+  PCIe and NVMe enclosures, the 10GbE port, Neural Engine jobs, system sleep,
+  and every machine other than the M1 Max laptop. The Thunderbolt fixup
+  needs a USB4 v2 or Thunderbolt 5 cable to make a difference. The five
+  bugs fixed by 0090-0094 were not reproduced.
 - `apple-pmp-enable` validates device trees by hash and by kernel release,
   so it refuses 7.3.8 until a row is added. The trees of the listed boards
   have the same hashes as in its 7.3.7 candidate rows
