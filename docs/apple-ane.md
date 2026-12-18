@@ -296,6 +296,122 @@ perf_sustain_ms=300 perf_window_ms=1000 perf_hold_ms=250`: backlogs get
 level 5 with one raise each, single face calls stay at the boot level (see
 the [decision](decisions/261210-140000-01-ane-perf-t6000.md)).
 
+## Completion wait (0.5.14.9)
+
+A submit waits in the ioctl until both terminal events have been read and the
+task manager is idle. Up to 0.5.14.8 it polled for them with a 1 µs sleep: on
+the M1 Max at the boot level about 5.3 ms of CPU time and 1,780 wakeups in a
+16 ms detector job. `tm_wait` selects the wait. It is a module parameter that
+can be written at run time and is read once per job:
+
+| `tm_wait` | Between looks at the event lines |
+|---|---|
+| `0` (default) | a 1 µs sleep, the code of 0.5.14.8 |
+| `1` | one sleep to shortly before the program's usual end, then steps of 1/256 of that time, at most `tm_poll_max_us` (default 50) |
+
+What counts as completion is the same in every mode: the events and the idle
+bit decide, never the clock. So are the deadline
+(`tm_timeout_ms`, with a last look after it) and the wedge after a failure.
+
+* **Learning.** The usual time is kept for 16 programs, told apart by command
+  and bootstrap buffer, task count and the level the driver has raised, so a
+  raise does not disturb it. The first look comes 1/64 of the time, four mean
+  deviations or 30 µs early, whichever is most. A program seen for the first
+  time is polled in steps of 1/32 of the time spent so far. A run that ends
+  much earlier than usual is noticed late once, by at most the old time; the
+  shorter time is used from then on. Programs under 100 µs get no planned sleep.
+* **When the engine finished.** The terminal event carries a timestamp that
+  counts at 24 MHz (24.0001 MHz over 256 stored jobs, with the job's end within
+  a few µs of it). The driver takes it as the low half of the CPU's counter if
+  that puts the end between push and now; otherwise it counts
+  `clock_mismatch` and learns from its own clock. `busy_ns`, the timeline and
+  fdinfo still run from submit to the moment the driver noticed, so a late look
+  is included in them.
+* **Long sleeps and the event lines.** A line keeps its newest entries, and the
+  terminal event is always the newest, so a program that requests an event per
+  task can fill both lines during a sleep and still completes.
+* **CPU clock.** The long sleep counts as a wait for I/O. Without that the
+  frequency governor sees an idle task and runs the client's own work between
+  two jobs at the lowest clock; the 1 µs poll had hidden this by keeping the
+  CPU busy. `%iowait` and the I/O pressure figures (`/proc/pressure/io`)
+  therefore rise while the engine works. That is not disk traffic.
+* **No interrupt.** The device tree gives the engine one interrupt, separate from
+  the DARTs' fault interrupt. A test build that slept until it came never got
+  one: the line was open at the end of 32 jobs (one-task jobs and the
+  recognizer, M1 Max) and stayed silent every time. The driver leaves it alone.
+  The line probably belongs to the processor inside the engine, whose firmware
+  Linux does not run.
+
+`tm_wait_state` in the device's sysfs directory has counters since probe over
+both modes, so compare two readings: jobs, looks, sleeps, events, jobs that
+ended during the long sleep (`blind`), and how long after the engine's end the
+driver noticed (`late_ns`, and jobs per range in `late_us_5_20` and the like).
+
+`tests/apple-ane/run.sh` runs the sleep plan on simulated jobs, and the
+driver's own wait loop on a simulated engine.
+
+### Measured
+
+One M1 Max (J314c, 7.3.7 lab kernel, `schedutil`), 2026-12-18. Back-to-back
+calls, 16 s blocks, four rotated rounds; mode 0 ran twice per round as a
+control. Medians over the blocks, per call. A detector call is two jobs, a
+recognizer call one. CPU time and wakeups are those of the calling thread.
+Every output was compared byte for byte with the reference.
+
+| Program, level | `tm_wait` | p50 / p99 ms | CPU ms: kernel + client | Wakeups | Energy above idle / gross, mJ |
+|---|---|---:|---:|---:|---:|
+| Detector, boot level | 0 | 25.99 / 26.16 | 4.93 + 6.87 | 1,355 | 56.7 / 169.5 |
+| | 0 (control) | 25.80 / 26.15 | 5.05 + 6.55 | 1,446 | 59.4 / 170.2 |
+| | 1 | 23.75 / 25.31 | 0.24 + 4.63 | 7 | 48.3 / 151.9 |
+| Detector, level 5 | 0 | 10.92 / 14.03 | 2.34 + 3.51 | 946 | 70.6 / 119.0 |
+| | 0 (control) | 11.24 / 13.99 | 2.28 + 3.66 | 916 | 70.7 / 120.4 |
+| | 1 | 12.93 / 14.27 | 0.19 + 5.69 | 5 | 66.9 / 124.0 |
+| Recognizer, boot level | 0 | 10.70 / 10.77 | 2.06 + 1.33 | 686 | 29.4 / 74.9 |
+| | 0 (control) | 10.70 / 10.77 | 2.07 + 1.33 | 686 | 29.0 / 74.7 |
+| | 1 | 10.66 / 10.74 | 0.15 + 1.25 | 3 | 26.0 / 70.4 |
+| Recognizer, level 5 | 0 | 5.26 / 5.34 | 0.84 + 1.50 | 277 | 35.1 / 58.1 |
+| | 0 (control) | 5.26 / 5.34 | 0.85 + 1.48 | 277 | 35.7 / 58.2 |
+| | 1 | 5.28 / 5.34 | 0.14 + 1.52 | 2 | 33.9 / 56.2 |
+
+* Kernel CPU time falls by 83-95 % and wakeups by more than 99 % everywhere.
+* Energy above idle falls in every round and case: by about 2 to 10 mJ per call on average.
+* **The detector gets slower at level 5:** p50 +1.9 ms (+17 %) and gross energy
+  +4 mJ (+4 %) in every round. Its own CPU work between and after the jobs
+  still runs at a lower clock than with the poll, so total CPU time does not
+  fall either. With the CPU clocks pinned to their maximum the difference at
+  level 5 is 0.02 ms and client time no longer rises. At the boot level the
+  pinned poll is 0.5 ms faster (20.1 against 20.6 ms).
+* The detector's p50 at the boot level is bistable with the poll (24.0 or
+  26.0 ms, depending on where the governor settles), so the gain there is
+  between 0.3 and 2.3 ms.
+* Without the I/O-wait mark the detector was slower still: p50 26.01 ms at the
+  boot level and 14.27 ms at level 5.
+* One-task jobs (50,000 per run, nine runs each) took 38.5-39.9 µs with
+  `tm_wait=1` and 45.4-46.5 µs with 0; 0.5.14.8 took 45.3-47.2 µs.
+* The driver noticed the end 18-28 µs after the engine finished, against
+  6-13 µs with the poll.
+* A 2,339-task program that requests an event from every task takes 87.9 ms
+  instead of 84.7 ms: up to 2,048 queued events are then read at the end.
+  Programs that request only the terminal event are not affected.
+
+So the default stays 0. `tm_wait=1` suits work at the boot level and programs
+with little CPU work around their jobs; at level 5 measure the whole workload
+first. Data: [wait-blocks.csv](data/apple-ane/wait-blocks.csv) and, with and
+without pinned CPU clocks, [wait-cpu-clock.csv](data/apple-ane/wait-cpu-clock.csv)
+(`sleep` is `tm_wait=1`, `sleep-no-iowait` the variant without the mark).
+
+Soak with `tm_wait=1`, every output exact: 74,302 detector calls (148,604 jobs)
+in 30 minutes at the boot level, and 10,265 recognizer calls in 10 minutes with
+random gaps and the level policy (5,286 raises and releases). Closing the
+device or killing the client during a job (one close and five kills per mode)
+left the engine usable, and the client's fdinfo time equalled the device's to
+the nanosecond. A program longer than the deadline ended in `-ETIMEDOUT` after
+1.000 s with `tm_wait=1`; the next job was refused and the module stayed
+pinned. No DART fault in any run.
+
+Not tested: any other machine (the M1 Pro included), the performance level's
+sustained policy together with `tm_wait=1`, system sleep.
+
 ## Per-client usage (fdinfo, 0.5.14.7)
 
 The driver implements the DRM client usage stats
