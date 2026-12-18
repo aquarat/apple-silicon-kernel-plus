@@ -63,6 +63,13 @@ MOVED = {
 # The number of dies, and so of /soc nodes, where it is not one.
 DIES = {"apple,t6002": 2}
 
+# Free space to leave at the end of the patched tree. m1n1 works in a buffer
+# of the tree's size plus 96 KiB. On an M1 Ultra its own additions take about
+# 76 KB of that and the PMP's tunables another 22 KB, which left 402 bytes in
+# a replay (docs/pmp-t6002-t8112.md); when it runs out, m1n1 stops and the
+# machine does not boot. The padding counts as part of the tree's size.
+PAD = {"apple,t6002": 65536}
+
 FDT_MAGIC = 0xD00DFEED
 
 
@@ -132,6 +139,18 @@ def soc_nodes(t):
     return ["/" + c for c in t.children("/") if c == "soc" or c.startswith("soc@")]
 
 
+def pad_tree(path, n):
+    """Append n bytes of free space to the tree, as dtc -p does."""
+    with open(path, "r+b") as f:
+        size = struct.unpack(">2I", f.read(8))[1]
+        f.seek(0, os.SEEK_END)
+        if f.tell() != size:
+            raise Refused(f"{path}: size {f.tell()}, but its header says {size}")
+        f.write(bytes(n))
+        f.seek(4)
+        f.write(struct.pack(">I", size + n))
+
+
 def patch_tree(src, dst):
     """Apply the PMP fixup to a copy of src at dst. Returns the moves made."""
     shutil.copyfile(src, dst)
@@ -191,6 +210,8 @@ def patch_tree(src, dst):
             cells[0] = f"{ph:x}"
             fdt("fdtput", "-t", "x", dst, n, "power-domains", *cells)
             moved.append((n, owner.get(parent, hex(parent)), en))
+    if family[0] in PAD:
+        pad_tree(dst, PAD[family[0]])
     return pmp, moved
 
 

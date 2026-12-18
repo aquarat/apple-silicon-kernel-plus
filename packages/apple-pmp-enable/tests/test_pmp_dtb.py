@@ -15,6 +15,7 @@ import importlib.util
 import lzma
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -352,6 +353,31 @@ class Dtb737Test(unittest.TestCase):
         # disabled report@35 and report@36; its MSR scalers stay on PMGR.
         self.assertEqual(die1, {"dcp@289c00000": "report@33", "dcp@28cc00000": "report@34"})
         self.assertEqual(sum(1 for n in to if "/msr@" in n), 2)
+
+    def test_t6002_has_room_for_m1n1(self):
+        # m1n1's buffer is the tree's size plus 96 KiB, too little here without
+        # the padding. Single-die trees are written as before.
+        for b, pad in (("t6002-j375d", 65536), ("t6001-j375c", 0)):
+            with self.subTest(b):
+                o = self.out("padded.dtb")
+                pmp_dtb.patch_tree(self.dtb[b], o)
+                with open(o, "rb") as f:
+                    buf = f.read()
+                _, size, _, strings, _, _, _, _, n_strings = struct.unpack_from(">9I", buf)
+                self.assertEqual(size, len(buf))
+                self.assertEqual(size - strings - n_strings, pad)
+                self.assertEqual(buf[size - pad:], bytes(pad))
+        # and the trees after it in a stage 2 are still found
+        bb = self.out("padded-boot.bin")
+        pmp_dtb.patch_tree(self.dtb["t6002-j375d"], self.out("padded.dtb"))
+        with open(bb, "wb") as f:
+            f.write(os.urandom(4096))
+            for t in (self.out("padded.dtb"), self.dtb["t8112-j473"]):
+                with open(t, "rb") as g:
+                    f.write(g.read())
+            f.write(gzip.compress(b"u-boot"))
+        r = run("bootbin", bb)
+        self.assertEqual([x.split()[0] for x in r.stdout.splitlines()], ["t6002-j375d", "t8112-j473"])
 
     def test_t6002_is_in_neither_list(self):
         for lst in (VALIDATED, CANDIDATES):
