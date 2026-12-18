@@ -96,8 +96,17 @@ On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes:
 
 - `PREP_CHECK=1 scripts/make-srpm.sh kernel out`: release
   `7.3.8-900.asahiwip.plus1.fc44`, patches apply, configs pass.
-- The full `rpmbuild --rebuild`, `scripts/kernel-build-check.sh` and the DKMS
-  modules against the new `kernel-16k-devel`: in progress.
+- The full `rpmbuild --rebuild` with the 16k config: the same 5734 packaged
+  modules as 7.3.7 `plus5`, and the same single compiler warning as 7.3.7
+  `plus2` (`asm/io.h`, in code this project does not touch).
+- Against its `kernel-16k-devel`, as DKMS builds them: `apple-avd.ko`,
+  `apple-ave.ko` and `ave-overlay.ko`, `apple-msr.ko` and `msr-overlay.ko`,
+  and `ane.ko`. No warnings, no unresolved symbols.
+- Compared with the published 7.3.7 `plus5` packages: **every Apple device
+  tree is byte-identical**; the only other tree that differs is an Arm
+  development board's. In the 16k config only the build salt, the Rust
+  compiler version and one new-hardware symbol (`PHY_GOOGLE_USB`) differ.
+- `scripts/kernel-build-check.sh` passes (the `kernel-build` workflow).
 
 ## Not done
 
@@ -106,5 +115,6 @@ On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes:
   modules and the Neural Engine path are untested on 7.3.8. The Thunderbolt
   fixup needs a USB4 v2 or Thunderbolt 5 cable to make a difference.
 - `apple-pmp-enable` validates device trees by hash and by kernel release,
-  so it refuses 7.3.8 until a row is added
+  so it refuses 7.3.8 until a row is added. The trees of the listed boards
+  have the same hashes as in its 7.3.7 candidate rows
   ([pmp-enable.md](pmp-enable.md#adding-a-kernel-or-a-board-maintainers)).
