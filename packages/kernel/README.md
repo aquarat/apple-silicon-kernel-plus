@@ -403,9 +403,14 @@ Switches for power A/B tests, and two boost fixes; how to use them:
   Apple's device trees for t6001 and t6002 say). With the wrong numbers no
   MSR job ever completes. Like every device-tree change here it takes
   effect only where m1n1's stage 2 is rebuilt from this kernel's trees.
-  The MSR driver still does not work on t600x for other reasons, and the
-  `apple-msr` package does not bind there by default
-  ([docs/apple-msr.md](../../docs/apple-msr.md)). First in `plus8`.
+  First in `plus8`.
+- 0082: the t600x device trees describe the MSR DARTs as the t6000 type
+  first; they are of the t8110 type, whose registers sit elsewhere. The
+  DART was never set up and every MSR job timed out. With 0080 and this the
+  scaler works on an M1 Max (t6001, the only t600x machine tested; the
+  corrected node was added at run time, not booted from this tree). The
+  `apple-msr` package binds t600x only with `t600x=1`
+  ([docs/apple-msr.md](../../docs/apple-msr.md)).
 
 ### Neural Engine resources and scoped DARTs, patches 0070–0074
 
