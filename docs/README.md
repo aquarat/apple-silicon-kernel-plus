@@ -22,8 +22,9 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.8 `plus2`: the patches of 7.3.7 `plus5`
-and five fixes from 7.3.9 (0090-0094); that rebase (pins, what Asahi changed, checks) is in
+The current patch set is that of 7.3.8 `plus3`: the patches of 7.3.7 `plus5`,
+five fixes from 7.3.9 (0090-0094, `plus2`) and the t600x MSR DARTs' type
+(0082, `plus3`); that rebase (pins, what Asahi changed, checks) is in
 [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md). What the rebase from 7.3.4
 to 7.3.7 changed (pins, release ordering, the dropped 0040, configs, checks) is in
 [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md), and the one from 7.3.1
@@ -123,7 +124,7 @@ packaging, explained in the package READMEs and in LICENSING.md.
 |---|---|
 | [kvm-macos-guests.md](kvm-macos-guests.md) | using the KVM patches for macOS guests: switches and checks |
 | [kvm-pauth-provenance.md](kvm-pauth-provenance.md) | how kernel patch 0001 was written (clean-room process, sources, incidents, tests) |
-| [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md) | the move from 7.3.7 `plus5` to 7.3.8 (`plus1`, `plus2`): pins, the two Asahi fixups, release ordering, patches, DKMS packages, checks, a hardware test on an M1 Max |
+| [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md) | the move from 7.3.7 `plus5` to 7.3.8 (`plus1` to `plus3`): pins, the two Asahi fixups, release ordering, patches, DKMS packages, checks, a hardware test on an M1 Max |
 | [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md) | the move from 7.3.4 `plus9` to 7.3.7 `plus1`: pins, release ordering, the dropped 0040, the new config symbol, DKMS packages, compile checks (not booted yet) |
 | [kernel-7.3.4-rebase.md](kernel-7.3.4-rebase.md) | the move from 7.3.1 `plus4` to 7.3.4 `plus5`: pins, release ordering, patch and config changes, tests (M1 Max and M1 Pro) |
 | [cpu-power-ab.md](cpu-power-ab.md) | the CPU idle and frequency power switches (0041-0043 and config) and how to A/B them: parameters, what to measure, baseline idle statistics, results on an M1 Max |

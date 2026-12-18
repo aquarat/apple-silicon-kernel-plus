@@ -63,7 +63,7 @@ step.
 
 ## The kernel
 
-`7.3.8-900.asahiwip.plus2`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.8-900.asahiwip.plus3`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
 built from the Asahi Linux tree's `asahi-wip` branch at `8e06d4a23bae`
 (Linux 7.3.8), plus:
@@ -224,8 +224,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.8-900.asahiwip.plus2.fc44` (`uname -r`:
-`7.3.8-900.asahiwip.plus2.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.8-900.asahiwip.plus3.fc44` (`uname -r`:
+`7.3.8-900.asahiwip.plus3.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history

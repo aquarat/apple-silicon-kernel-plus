@@ -1,4 +1,4 @@
-# Kernel 7.3.8 (plus1, plus2): the rebase
+# Kernel 7.3.8 (plus1 to plus3): the rebase
 
 This records the move of `packages/kernel` from Asahi 7.3.7 (`plus5`) to
 Asahi 7.3.8: what is pinned, what Asahi changed, why the release
@@ -6,9 +6,10 @@ sorts where it does, what changed in the patches, how it was checked, and
 what is still untested.
 
 `plus1` was the rebase alone and was only built for tests. `plus2` adds five
-fixes from 7.3.9 ([backports-7.3.9.md](backports-7.3.9.md)) and is the release.
+fixes from 7.3.9 ([backports-7.3.9.md](backports-7.3.9.md)). `plus3` adds 0082, a
+device-tree fix for the t600x MSR scaler ([below](#plus3)).
 
-**Status: booted and checked on one machine**, a 14-inch M1 Max MacBook Pro
+**Status: `plus2` was booted and checked on one machine**, a 14-inch M1 Max MacBook Pro
 ([Hardware test](#hardware-test)). Thunderbolt has not been tested on it.
 
 ## Pins (`packages/kernel/kernel-plus.conf`)
@@ -18,7 +19,7 @@ fixes from 7.3.9 ([backports-7.3.9.md](backports-7.3.9.md)) and is the release.
 | Asahi tree | `asahi-wip` at `8e06d4a23baec51dc8744fe91d4f13398814a299`, which is also the tag `asahi-7.3.8-1` (its Makefile: 7.3.8); kept in this project's fork as tag `plus/asahi-wip-7.3.8-8e06d4a23bae` |
 | kernel.org tarball | `linux-7.3.8.tar.xz`, sha256 `92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec` (kernel.org `sha256sums.asc`) |
 | Fedora SRPM | `kernel-7.3.8-200.fc44.src.rpm` from Koji, sha256 `db34285cfe686fa0ce43686e2b64fc13521861cfa6c7224d64aaab8dc4309baf` |
-| release | `PKGRELEASE=900.asahiwip`, `BUILDID=plus2` |
+| release | `PKGRELEASE=900.asahiwip`, `BUILDID=plus2`; now `plus3` |
 
 When it was pinned (18 December 2026), kernel.org's newest stable release
 was 7.3.9, for which Asahi had no tag, and `@asahi` shipped
@@ -122,6 +123,24 @@ On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes (`plus2`;
   `t6002-j375d`; the stock and flag trees equal the 7.3.7 ones in its tests,
   and the patched digests of the three candidate boards are the pinned ones.
 
+## plus3
+
+0082 corrects the DART type of the MSR scalers in the t600x device trees
+([apple-msr.md](apple-msr.md#t600x-m1-promax)). No code and no config change.
+
+- `PREP_CHECK=1 scripts/make-srpm.sh kernel out`: release
+  `7.3.8-900.asahiwip.plus3.fc44`, patches apply, configs pass.
+- All 120 Apple device trees built from the `plus2` source (control: equal
+  to the trees above) and again with 0082: six differ (`t6000-j314s`,
+  `t6000-j316s`, `t6001-j314c`, `t6001-j316c`, `t6001-j375c`,
+  `t6002-j375d`), only in the `compatible` of `iommu@40b200000` and
+  `iommu@505200000`, the scalers' DARTs.
+- `pmp-dtb check` still passes against flag builds for the four boards
+  above. The trees' hashes are new, so the 7.3.7 candidate rows of
+  `apple-pmp-enable` match `plus2` but not `plus3`.
+- The packages of `plus3` were not built in full or booted. The fix itself
+  was tested with the corrected node added to a running 7.3.4 kernel.
+
 ## Hardware test
 
 18 December 2026, `plus2` built from this branch before 0081 was merged, on a
@@ -158,6 +177,7 @@ kernels.
   needs a USB4 v2 or Thunderbolt 5 cable to make a difference. The five
   bugs fixed by 0090-0094 were not reproduced.
 - `apple-pmp-enable` validates device trees by hash and by kernel release,
-  so it refuses 7.3.8 until a row is added. The trees of the listed boards
-  have the same hashes as in its 7.3.7 candidate rows
+  so it refuses 7.3.8 until a row is added. The `plus2` trees of the listed
+  boards have the same hashes as in its 7.3.7 candidate rows; the `plus3`
+  trees do not
   ([pmp-enable.md](pmp-enable.md#adding-a-kernel-or-a-board-maintainers)).
