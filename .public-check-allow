@@ -1,0 +1,3 @@
+# Upstream kernel patches carry links to the mailing list archives. The
+# message id in such a link looks like an e-mail address; it is public.
+line:email (Link|Closes): https://(lore\.kernel\.org|patch\.msgid\.link)/\S+\s*$

@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 Name:           apple-ane
 Version:        0.5.14.8
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Opt-in M1 Pro and Max Neural Engine driver (DKMS source)
 License:        GPL-2.0-only AND MIT
 URL:            https://github.com/joshuaswarren/omarchy-ane
@@ -41,6 +41,10 @@ cp -p driver/LICENSE LICENSE.omarchy-ane
 %{_unitdir}/apple-ane-j314s.service
 
 %changelog
+* Fri Dec 18 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.8-3
+- DKMS also builds for 16K Asahi 7.3.8 kernels (the kernel's 7.3.8
+  rebase carries 0070-0075 unchanged); the source is unchanged.
+
 * Thu Dec 10 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 0.5.14.8-2
 - Build-require systemd-rpm-macros: COPR's build root does not define
   %%{_unitdir} without it (0.5.14.7-1 and 0.5.14.8-1 failed there).
