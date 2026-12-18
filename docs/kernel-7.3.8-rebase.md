@@ -1,9 +1,12 @@
-# Kernel 7.3.8 (plus1): the rebase
+# Kernel 7.3.8 (plus1, plus2): the rebase
 
 This records the move of `packages/kernel` from Asahi 7.3.7 (`plus5`) to
-Asahi 7.3.8 (`plus1`): what is pinned, what Asahi changed, why the release
+Asahi 7.3.8: what is pinned, what Asahi changed, why the release
 sorts where it does, what changed in the patches, how it was checked, and
 what is still untested.
+
+`plus1` was the rebase alone and was only built for tests. `plus2` adds five
+fixes from 7.3.9 ([backports-7.3.9.md](backports-7.3.9.md)) and is the release.
 
 **Status: not booted.** It needs a boot test on hardware
 ([release-process.md](release-process.md)) before it is merged.
@@ -15,7 +18,7 @@ what is still untested.
 | Asahi tree | `asahi-wip` at `8e06d4a23baec51dc8744fe91d4f13398814a299`, which is also the tag `asahi-7.3.8-1` (its Makefile: 7.3.8); kept in this project's fork as tag `plus/asahi-wip-7.3.8-8e06d4a23bae` |
 | kernel.org tarball | `linux-7.3.8.tar.xz`, sha256 `92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec` (kernel.org `sha256sums.asc`) |
 | Fedora SRPM | `kernel-7.3.8-200.fc44.src.rpm` from Koji, sha256 `db34285cfe686fa0ce43686e2b64fc13521861cfa6c7224d64aaab8dc4309baf` |
-| release | `PKGRELEASE=900.asahiwip`, `BUILDID=plus1` |
+| release | `PKGRELEASE=900.asahiwip`, `BUILDID=plus2` |
 
 When it was pinned (18 December 2026), kernel.org's newest stable release
 was 7.3.9, for which Asahi had no tag, and `@asahi` shipped
@@ -57,7 +60,8 @@ Fedora's `7.3.8-200`.
 
 ## Patches
 
-The 53 patches are those of 7.3.7 `plus5`. All of them apply without fuzz.
+53 of the 58 patches are those of 7.3.7 `plus5`. All of them apply without
+fuzz. The other five are 0090-0094.
 
 - 51 apply at the same lines and their files are unchanged.
 - **0042** (cpufreq boost limits) and **0052** (export of

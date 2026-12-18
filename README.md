@@ -63,7 +63,7 @@ step.
 
 ## The kernel
 
-`7.3.8-900.asahiwip.plus1`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.8-900.asahiwip.plus2`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
 built from the Asahi Linux tree's `asahi-wip` branch at `8e06d4a23bae`
 (Linux 7.3.8), plus:
@@ -78,6 +78,7 @@ built from the Asahi Linux tree's `asahi-wip` branch at `8e06d4a23bae`
 | macOS guests (KVM) | 0001-0002 | Apple PAuth state for guests; MMIO loads/stores without a syndrome (both on) | [kvm-macos-guests.md](docs/kvm-macos-guests.md) |
 | power management (PMP) | 0030-0037, 0045-0059 | fabric/DRAM bandwidth requests and the GPU's power-state report ([below](#power-management-pmp)); M1 Ultra and M2 (untested); more request policies (tested on M1 Max; task experimental); the default policy also serves memory latency and short bursts | [pmp-fabric-dram-requests.md](docs/pmp-fabric-dram-requests.md), [pmp-gpu-report.md](docs/pmp-gpu-report.md), [pmp-t6002-t8112.md](docs/pmp-t6002-t8112.md), [pmp-memdemand.md](docs/pmp-memdemand.md), [pmp-memvote-bursts-latency.md](docs/pmp-memvote-bursts-latency.md) |
 | CPU idle and frequency | 0041-0043 | the power-down idle state's residency and exit latency as parameters, residency default 1 ms instead of 10 ms (0.13 W less at idle on an M1 Max, 3.4 W less with a 5 ms timer on every CPU); `boost=0` after `boost=1` restores the non-boost limit; schedutil can use the boost frequencies when boost is on (off by default) | [cpu-power-ab.md](docs/cpu-power-ab.md), [cpuidle-apple-pd-residency.md](docs/cpuidle-apple-pd-residency.md), [cpufreq-boost-limits.md](docs/cpufreq-boost-limits.md) |
+| fixes from 7.3.9 | 0090-0094 | kernel TLS writing into other files' page cache, a lockup in `kill()`, two crashes when cgroups are removed, an `af_key` use after free | [backports-7.3.9.md](docs/backports-7.3.9.md) |
 | config | | `CONFIG_VIDEO_APPLE_MSR=m` (Apple's MSR scaler, new in the 7.3.4 tree), `CONFIG_HID_APPLE_ACTUATOR=m` (trackpad haptics, new in the 7.3.7 tree), the TEO cpuidle governor and lazy RCU built in but off by default (for A/B tests), and the options the patches need | [packages/kernel](packages/kernel/README.md#configs) |
 | compressed swap (config) | | zram page access times (`idle <seconds>`) and `block_state`; zswap defaults to zstd (1.36-1.6x denser than lzo on 16K heap pages) | [zram-zswap-config.md](docs/zram-zswap-config.md) |
 
@@ -223,8 +224,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.8-900.asahiwip.plus1.fc44` (`uname -r`:
-`7.3.8-900.asahiwip.plus1.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.8-900.asahiwip.plus2.fc44` (`uname -r`:
+`7.3.8-900.asahiwip.plus2.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history

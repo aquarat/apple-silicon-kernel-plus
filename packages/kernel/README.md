@@ -3,7 +3,7 @@
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
 `asahi-wip` branch (Linux 7.3.8, commit 8e06d4a23bae), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.8-900.asahiwip.plus1 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.8-900.asahiwip.plus2 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -339,6 +339,14 @@ M1 Max ([docs/pmp-memdemand.md](../../docs/pmp-memdemand.md#testing)):
   load (116 with the PMP not running), 5 ms bursts 20 -> 22 GB/s, no cost
   at idle or under sha256. First in `plus5`.
   [docs/pmp-memvote-bursts-latency.md](../../docs/pmp-memvote-bursts-latency.md).
+
+### Fixes from 7.3.9, patches 0090-0094
+
+- 0090-0094: kernel TLS writing into spliced page cache pages, a lockup in
+  `complete_signal()`, two crashes when memory cgroups are removed
+  (`list_lru`, MGLRU) and a use after free in `af_key`. First in 7.3.8
+  `plus2`; drop them when the pinned tree is based on 7.3.9 or later.
+  [docs/backports-7.3.9.md](../../docs/backports-7.3.9.md).
 
 ### Backports from mainline, patch 0040 (retired in 7.3.7)
 
