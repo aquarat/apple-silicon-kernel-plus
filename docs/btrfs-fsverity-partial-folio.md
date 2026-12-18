@@ -5,7 +5,7 @@
 | patch | `packages/kernel/patches/0040-btrfs-fix-the-fsverity-callback-where-unexpected-ran.patch` |
 | subject | btrfs: fix the fsverity callback where unexpected range is verified |
 | package | `kernel`, 7.3.4 `plus7` to `plus9`; **retired** in 7.3.7 `plus1` (Fedora's `patch-7.3-redhat.patch` has the fix) |
-| upstream | mainline `254e15591ee4` (Qu Wenruo, reviewed by Eric Biggers), first in v7.4-rc2; not in 7.3.y up to 7.3.7 |
+| upstream | mainline `254e15591ee4` (Qu Wenruo, reviewed by Eric Biggers), first in v7.4-rc2; in 7.3.y from 7.3.8 on |
 | pull requests | #35 |
 
 ## What it does

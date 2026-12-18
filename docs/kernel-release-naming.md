@@ -26,7 +26,11 @@ The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`:
 | this project, 7.3.4 with CPU idle and boost changes, 0041-0043, the PMP on t6002/t8112, 0045-0049, the zram/zswap config, the PMP vote policies, 0050-0058, and the t600x MSR interrupt fix, 0080 | `7.3.4-900.asahiwip.plus8.fc44` | `7.3.4-900.asahiwip.plus8.fc44.aarch64+16k` |
 | this project, 7.3.4 with the default-off M1 Max Neural Engine support, 0070-0073 and `CONFIG_APPLE_DART_ANE=m` | `7.3.4-900.asahiwip.plus9.fc44` | `7.3.4-900.asahiwip.plus9.fc44.aarch64+16k` |
 | this project, 7.3.7 (back to `plus1` for the new Linux version, as the maintainer guide says) | `7.3.7-900.asahiwip.plus1.fc44` | `7.3.7-900.asahiwip.plus1.fc44.aarch64+16k` |
-| this project now (7.3.7 with the opt-in boot watchdog, 0005, and the J314c Neural Engine performance-level resources, 0074, which merged after `plus1` was named and has not been in a `plus1` build) | `7.3.7-900.asahiwip.plus2.fc44` | `7.3.7-900.asahiwip.plus2.fc44.aarch64+16k` |
+| this project, 7.3.7 with the opt-in boot watchdog, 0005, and the J314c Neural Engine performance-level resources, 0074, which merged after `plus1` was named and has not been in a `plus1` build | `7.3.7-900.asahiwip.plus2.fc44` | `7.3.7-900.asahiwip.plus2.fc44.aarch64+16k` |
+| this project, 7.3.7 with the opt-in J314s Neural Engine overlay (0075) | `7.3.7-900.asahiwip.plus3.fc44` | `7.3.7-900.asahiwip.plus3.fc44.aarch64+16k` |
+| this project, 7.3.7 with GPU use per process in fdinfo (0060-0062) | `7.3.7-900.asahiwip.plus4.fc44` | `7.3.7-900.asahiwip.plus4.fc44.aarch64+16k` |
+| this project, 7.3.7 with memory latency and short bursts in `apple-cpu-memvote` (0059) | `7.3.7-900.asahiwip.plus5.fc44` | `7.3.7-900.asahiwip.plus5.fc44.aarch64+16k` |
+| this project, now: 7.3.8 (back to `plus1` for the new Linux version; the patches of 7.3.7 `plus5`) | `7.3.8-900.asahiwip.plus1.fc44` | `7.3.8-900.asahiwip.plus1.fc44.aarch64+16k` |
 
 - The version is the Linux release the pinned Asahi commit is based on
   (`KERNEL_VERSION` in [`packages/kernel/kernel-plus.conf`](../packages/kernel/kernel-plus.conf)).

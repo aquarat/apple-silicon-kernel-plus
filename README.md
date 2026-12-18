@@ -5,7 +5,7 @@ hosted in the COPR
 [`aquarat/apple-silicon-kernel-plus`](https://copr.fedorainfracloud.org/coprs/aquarat/apple-silicon-kernel-plus/)
 (Fedora 44, aarch64):
 
-- **a kernel** from the Asahi Linux tree (Linux 7.3.7), packaged like
+- **a kernel** from the Asahi Linux tree (Linux 7.3.8), packaged like
   Fedora's `kernel-16k`, with Thunderbolt/USB4 host support, NVMe in
   Thunderbolt enclosures, fast Thunderbolt networking between Macs, KVM
   support for macOS guests, and power-management (PMP) patches that give
@@ -23,7 +23,7 @@ Linux or Fedora; report them here.
 
 | package | what | status | in COPR |
 |---|---|---|---|
-| `kernel` (`kernel-16k-*`) | Linux 7.3.7 from the Asahi tree with this project's patches ([below](#the-kernel)). [packages/kernel](packages/kernel) | **experimental** ([why](packages/kernel/README.md)) | yes, `7.3.4-900.asahiwip.plus5` |
+| `kernel` (`kernel-16k-*`) | Linux 7.3.8 from the Asahi tree with this project's patches ([below](#the-kernel)). [packages/kernel](packages/kernel) | **experimental** ([why](packages/kernel/README.md)) | yes, `7.3.7-900.asahiwip.plus5` |
 | `apple-silicon-thunderbolt` | udev rules: NVMe power-state transitions (APST) off for drives in Thunderbolt enclosures (they drop the USB4 link otherwise), threaded NAPI with GRO off for Thunderbolt networking. [packages/apple-silicon-thunderbolt](packages/apple-silicon-thunderbolt) | experimental | yes, `1.1-1` |
 | `dkms-apple-avd` | The Asahi AVD video decoder driver with fixes for long-running streams, built by DKMS. [packages/apple-avd](packages/apple-avd) | stable | yes, `7.3.1.2-1` |
 | `apple-ave`, `dkms-apple-ave` | A V4L2 H.264/HEVC encoder driver for the AVE block, reverse engineered, and `apple-ave-fetch-firmware`, which makes its firmware files on your Mac from Apple's own image. No Apple firmware or Apple data included. [packages/apple-ave](packages/apple-ave) | **experimental** ([why](packages/apple-ave/README.md#status)) | yes, `0.99.6-3` |
@@ -63,10 +63,10 @@ step.
 
 ## The kernel
 
-`7.3.7-900.asahiwip.plus2`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.8-900.asahiwip.plus1`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
-built from the Asahi Linux tree's `asahi-wip` branch at `5d06d9e81445`
-(Linux 7.3.7), plus:
+built from the Asahi Linux tree's `asahi-wip` branch at `8e06d4a23bae`
+(Linux 7.3.8), plus:
 
 | area | patches | what | document |
 |---|---|---|---|
@@ -87,7 +87,8 @@ The AQC113 10GbE fix of earlier releases (0003) is no longer carried: the
 has it ([btrfs-fsverity-partial-folio.md](docs/btrfs-fsverity-partial-folio.md)).
 Every patch has a document in [docs/](docs/README.md); the 7.3.1 to 7.3.4
 move is in [kernel-7.3.4-rebase.md](docs/kernel-7.3.4-rebase.md), the
-7.3.4 to 7.3.7 move in [kernel-7.3.7-rebase.md](docs/kernel-7.3.7-rebase.md).
+7.3.4 to 7.3.7 move in [kernel-7.3.7-rebase.md](docs/kernel-7.3.7-rebase.md),
+the 7.3.7 to 7.3.8 move in [kernel-7.3.8-rebase.md](docs/kernel-7.3.8-rebase.md).
 
 ## Power management (PMP)
 
@@ -222,8 +223,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.7-900.asahiwip.plus2.fc44` (`uname -r`:
-`7.3.7-900.asahiwip.plus2.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.8-900.asahiwip.plus1.fc44` (`uname -r`:
+`7.3.8-900.asahiwip.plus1.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history

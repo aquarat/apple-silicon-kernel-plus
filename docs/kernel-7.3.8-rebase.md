@@ -1,0 +1,110 @@
+# Kernel 7.3.8 (plus1): the rebase
+
+This records the move of `packages/kernel` from Asahi 7.3.7 (`plus5`) to
+Asahi 7.3.8 (`plus1`): what is pinned, what Asahi changed, why the release
+sorts where it does, what changed in the patches, how it was checked, and
+what is still untested.
+
+**Status: not booted.** It needs a boot test on hardware
+([release-process.md](release-process.md)) before it is merged.
+
+## Pins (`packages/kernel/kernel-plus.conf`)
+
+| | value |
+|---|---|
+| Asahi tree | `asahi-wip` at `8e06d4a23baec51dc8744fe91d4f13398814a299`, which is also the tag `asahi-7.3.8-1` (its Makefile: 7.3.8); kept in this project's fork as tag `plus/asahi-wip-7.3.8-8e06d4a23bae` |
+| kernel.org tarball | `linux-7.3.8.tar.xz`, sha256 `92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec` (kernel.org `sha256sums.asc`) |
+| Fedora SRPM | `kernel-7.3.8-200.fc44.src.rpm` from Koji, sha256 `db34285cfe686fa0ce43686e2b64fc13521861cfa6c7224d64aaab8dc4309baf` |
+| release | `PKGRELEASE=900.asahiwip`, `BUILDID=plus1` |
+
+When it was pinned (18 December 2026), kernel.org's newest stable release
+was 7.3.9, for which Asahi had no tag, and `@asahi` shipped
+`7.3.4-401.asahi`.
+
+Fedora's `patch-7.3-redhat.patch` of 7.3.8-200 applies to the Asahi tree
+without conflicts or fuzz (three hunks with line offsets); the generated
+patch has sha256
+`ff48934b1a6b423d9e6189701e79b52f6a417cff545fb7b5a1b28408b448c78d`.
+
+## What Asahi changed
+
+Compared by content, not by title: the patch ids of every non-merge commit
+above the stable tag, and the whole difference from the stable tag, file by
+file (which also covers the merges).
+
+- All 1053 commits of the old pin are in the new one with the same patch
+  id. There are two new ones, both fixups.
+- **`fixup! thunderbolt: Add Apple Silicon support`**: one line in
+  `drivers/thunderbolt/apple.c`. The cable speed the USB Type-C code
+  reports for a USB4 connection selected 20 Gb/s per lane only when it was
+  exactly "USB4 Gen 3"; it is now "Gen 3 or faster", so USB4 v2 and
+  Thunderbolt 5 cables are no longer set up as slower ones. It is in
+  `apple_cio_tbt_switch_set()`, which none of 0020-0027 touches: 0020 sets
+  a flag in `apple_nhi_probe()` and 0025 changes the router's UID there.
+- **`fixup! rust: helpers: Add dma_mapping_error() helper`**: moves an
+  `#include` out of `#ifdef CONFIG_DMA_SHARED_BUFFER`. This project's
+  configuration sets that option, so nothing changes here.
+
+Everything else that is new comes from kernel.org's 7.3.8.
+
+## Release ordering
+
+A new Linux version starts again at `900.asahiwip` and `plus1`
+([kernel-release-naming.md](kernel-release-naming.md)). `7.3.8` decides
+before the release, so `plus1` sorts above 7.3.7's `plus5`, above `@asahi`'s
+`7.3.4-401.asahi`, and, by its 900, above a future `7.3.8-40x.asahi` and
+Fedora's `7.3.8-200`.
+
+## Patches
+
+The 53 patches are those of 7.3.7 `plus5`. All of them apply without fuzz.
+
+- 51 apply at the same lines and their files are unchanged.
+- **0042** (cpufreq boost limits) and **0052** (export of
+  `perf_event_read_local()`) apply 8 and 6 lines further down, because
+  stable added code above them in the same files; their files are
+  regenerated with the new line numbers. Both additions are elsewhere:
+  `cpufreq_driver_target()` now refuses an inactive policy, and the perf
+  changes are to the `sigtrap` and software-event paths.
+- 0050 and 0051 patch `kernel/sched/core.c`, where stable changed how core
+  scheduling ranks deadline-server picks. The functions they touch did not
+  change.
+- None of them is upstream in 7.3.8. The btrfs fs-verity fix that was 0040
+  (dropped in 7.3.7 `plus1`, where Fedora carried it) is now in kernel.org's
+  7.3.8 too.
+
+## Configs
+
+No change: `PREP_CHECK=1 scripts/make-srpm.sh kernel` passes with the
+overlays of 7.3.7 `plus5`.
+
+## DKMS packages
+
+- **apple-avd.** `scripts/rebase-avd.sh` against the 7.3.8 SRPM: all
+  patches apply and the result is identical to `packages/apple-avd/src`.
+  `BUILD_EXCLUSIVE_KERNEL` (`^7\.[23]\.`) covers 7.3.8.
+- **apple-ave**, **apple-msr.** No change; the bound of apple-msr
+  (`^7\.3\.`) covers 7.3.8, apple-ave has none. Asahi's in-tree MSR driver
+  did not change between the two pins.
+- **apple-ane.** Its bound lists kernels one by one; 7.3.8 is added
+  (`^7\.3\.[478]-.*asahi.*\+16k$`) as `0.5.14.8-3`. The source is
+  unchanged.
+
+## Build checks
+
+On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes:
+
+- `PREP_CHECK=1 scripts/make-srpm.sh kernel out`: release
+  `7.3.8-900.asahiwip.plus1.fc44`, patches apply, configs pass.
+- The full `rpmbuild --rebuild`, `scripts/kernel-build-check.sh` and the DKMS
+  modules against the new `kernel-16k-devel`: in progress.
+
+## Not done
+
+- No boot on hardware: Thunderbolt networking and tunnelled PCIe, the
+  10GbE port, KVM macOS guests, the PMP requests and GPU report, the DKMS
+  modules and the Neural Engine path are untested on 7.3.8. The Thunderbolt
+  fixup needs a USB4 v2 or Thunderbolt 5 cable to make a difference.
+- `apple-pmp-enable` validates device trees by hash and by kernel release,
+  so it refuses 7.3.8 until a row is added
+  ([pmp-enable.md](pmp-enable.md#adding-a-kernel-or-a-board-maintainers)).
