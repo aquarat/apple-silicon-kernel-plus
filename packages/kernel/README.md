@@ -274,7 +274,10 @@ with the PMP running (slot check, STREAM and the GPU report as before).
   and AVE0, t6001's bandwidth steps; and t8112's slots, without request
   levels (its PMP has no fabric domain, and nothing has been measured), so
   no provider on t8112;
-- 0049: t6002 keeps the GPU's `report@9` (one GPU agent for both dies).
+- 0049: t6002 keeps the GPU's `report@9` (one GPU agent for both dies);
+- 0081 (numbered after the MSR change it touches): with `APPLE_USE_PMP`,
+  die 1's MSR scalers stay on PMGR, so the t6002 and t6022 trees build with
+  the flag. This package builds without it: no tree it ships changes.
 
 On t6002 and t8112 the provider only registers when m1n1 started the PMP,
 so machines with Fedora's device trees see no change. t6000/t6001 device
