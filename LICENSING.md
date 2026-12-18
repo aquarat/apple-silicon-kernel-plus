@@ -86,6 +86,8 @@ black-box measurement on Linux. The test kit (`tests/pmp-memdemand/`) is
 `0080` (the t600x MSR interrupt numbers) is this project's work, under
 the device tree's licence (`GPL-2.0+ OR MIT`); the numbers are facts of
 the hardware, as Apple's device trees for t6001 and t6002 state them.
+`0081` (die 1's MSR scalers with `APPLE_USE_PMP`) likewise; which blocks
+have a report entry was read from Apple's device tree for t6002.
 
 ## apple-ane
 

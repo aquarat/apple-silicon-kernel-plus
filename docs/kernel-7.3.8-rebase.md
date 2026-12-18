@@ -60,8 +60,9 @@ Fedora's `7.3.8-200`.
 
 ## Patches
 
-53 of the 58 patches are those of 7.3.7 `plus5`. All of them apply without
-fuzz. The other five are 0090-0094.
+53 of the 59 patches are those of 7.3.7 `plus5`. All of them apply without
+fuzz. The others are 0081 (device trees for `APPLE_USE_PMP` builds,
+[pmp-t6002-t8112.md](pmp-t6002-t8112.md), merged separately) and 0090-0094.
 
 - 51 apply at the same lines and their files are unchanged.
 - **0042** (cpufreq boost limits) and **0052** (export of
@@ -112,6 +113,14 @@ On an M1 Max (aarch64, Fedora 44), from the SRPM this branch makes (`plus2`;
   development board's. In the 16k config only the build salt, the Rust
   compiler version and one new-hardware symbol (`PHY_GOOGLE_USB`) differ.
 - `scripts/kernel-build-check.sh` passes (the `kernel-build` workflow).
+- That build was made before 0081 was merged. The SRPM with 0081 differs from
+  it in that patch and its changelog line only; all 120 Apple device trees
+  built with it are byte-identical to the built packages', and no package
+  ships the two source files it changes.
+- `apple-pmp-enable` 1.2 on the 7.3.8 trees: `pmp-dtb check` passes against
+  flag builds for `t6000-j314s`, `t6001-j314c`, `t6001-j375c` and
+  `t6002-j375d`; the stock and flag trees equal the 7.3.7 ones in its tests,
+  and the patched digests of the three candidate boards are the pinned ones.
 
 ## Not done
 
