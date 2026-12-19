@@ -5,7 +5,7 @@
 %global base_kernel 7.3.4-900.asahiwip.plus5.fc44
 
 Name:           apple-msr
-Version:        7.3.4.6
+Version:        7.3.4.7
 Release:        1%{?dist}
 Summary:        Apple MSR scaler and colour-space converter driver (DKMS source)
 License:        GPL-2.0-only
@@ -99,6 +99,10 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %{_unitdir}/apple-msr-overlay.service
 
 %changelog
+* Sat Dec 19 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.7-1
+- Program the crop and compose rectangles (0011). They were accepted and
+  ignored, so a 1080-line picture in a decoder's 1088-line buffer was
+  scaled with its padding.
 * Fri Dec 18 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.6-1
 - The MSR works on an M1 Max: msr-overlay describes the t600x DART as
   apple,t8110-dart alone. It listed apple,t6000-dart first, as the Asahi

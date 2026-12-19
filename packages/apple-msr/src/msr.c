@@ -429,8 +429,7 @@ static void msr_buf_return_buffers(struct vb2_queue *q,
  * (msr_hw in msr-hw.c: 16, as the Asahi driver declares it; the step and
  * inverse-step registers hold the ratio with 22 fraction bits in 32 bits,
  * so it is also well inside what they can express). The scaler pairs the
- * frames' widths and heights as configure_scaling() does; the crop and
- * compose rectangles are not programmed, so they do not enter the ratio.
+ * crop and compose rectangles as configure_scaling() does.
  */
 static bool msr_ratio_ok(u32 src, u32 dst, u32 max)
 {
@@ -453,11 +452,11 @@ static int msr_buf_start_streaming(struct vb2_queue *q, unsigned int count)
 	int ret;
 
 	/* a later S_FMT of the source can leave a destination out of range */
-	if (!msr_ratio_ok(ctx->src.pix.width, ctx->dst.pix.width, max) ||
-	    !msr_ratio_ok(ctx->src.pix.height, ctx->dst.pix.height, max)) {
+	if (!msr_ratio_ok(ctx->src.crop.width, ctx->dst.crop.width, max) ||
+	    !msr_ratio_ok(ctx->src.crop.height, ctx->dst.crop.height, max)) {
 		msr_dbg(1, msr, "scaling %ux%u to %ux%u exceeds %u:1\n",
-			ctx->src.pix.width, ctx->src.pix.height,
-			ctx->dst.pix.width, ctx->dst.pix.height, max);
+			ctx->src.crop.width, ctx->src.crop.height,
+			ctx->dst.crop.width, ctx->dst.crop.height, max);
 		msr_buf_return_buffers(q, VB2_BUF_STATE_QUEUED);
 		return -EINVAL;
 	}
@@ -589,6 +588,8 @@ static void msr_fill_frame(struct msr_frame *f)
 {
 	f->info = v4l2_format_info(f->pix.pixelformat);
 	f->yuv = v4l2_is_format_yuv(f->info);
+	/* a new format starts with the whole frame; an older rectangle may not fit it */
+	f->crop = (struct v4l2_rect) { .width = f->pix.width, .height = f->pix.height };
 }
 
 static int msr_open(struct file *file)
@@ -920,10 +921,20 @@ static int vidioc_s_selection(struct file *file, void *priv,
 		return -EINVAL;
 	}
 
+	/* the rectangle is read for every job, its ratio checked once */
+	if (vb2_is_streaming(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, s->type)))
+		return -EBUSY;
+
 	if (s->r.top < 0 || s->r.left < 0) {
 		msr_dbg(1, msr, "doesn't support negative values for top & left.\n");
 		return -EINVAL;
 	}
+
+	/* whole chroma samples */
+	s->r.left = round_down(s->r.left, f->info->hdiv);
+	s->r.top = round_down(s->r.top, f->info->vdiv);
+	s->r.width = round_down(s->r.width, f->info->hdiv);
+	s->r.height = round_down(s->r.height, f->info->vdiv);
 
 	if (s->r.left + s->r.width > f->pix.width ||
 	    s->r.top + s->r.height > f->pix.height ||

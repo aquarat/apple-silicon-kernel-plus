@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 23:35:50 +0000
+Subject: [PATCH] media: apple: msr: program the crop and compose rectangles
+
+The selection ioctls accepted a rectangle and the hardware got the whole
+frame: a 1920x1080 picture in a 1088-line decoder buffer was scaled with
+its eight lines of padding.
+
+Program the offset and size of the rectangle for both frames, and scale
+between the rectangles, as the Asahi 7.3.7 driver does. Beyond it, a new
+format resets the rectangle, which may not fit the new frame; it is rounded
+to whole chroma samples; it cannot change while its queue is streaming,
+since its ratio is checked when streaming starts; and that check uses the
+rectangles.
+
+Tested on an M1 Max (t6001): 1920x1080 pictures in the video decoder's
+1920x1088 buffers scale to the same bytes as the unpadded pictures.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+diff --git a/msr-hw.c b/msr-hw.c
+index 288fcdd..742d1a3 100644
+--- a/msr-hw.c
++++ b/msr-hw.c
+@@ -153,11 +153,11 @@ static void configure_scaling(struct msr_ctx *ctx, enum msr_scaling_dir dir)
+ 
+ 	/* Runs before rotating */
+ 	if (dir == MSR_VERTICAL) {
+-		srcdim = ctx->src.pix.height;
+-		dstdim = ctx->dst.pix.height;
++		srcdim = ctx->src.run.h;
++		dstdim = ctx->dst.run.h;
+ 	} else {
+-		srcdim = ctx->src.pix.width;
+-		dstdim = ctx->dst.pix.width;
++		srcdim = ctx->src.run.w;
++		dstdim = ctx->dst.run.w;
+ 	}
+ 
+ 	if (msr_quality) {
+@@ -256,8 +256,12 @@ static void configure_fmt(struct msr_ctx *ctx, struct msr_vb_buffer *vb,
+ 	for (i = 0; i < MSR_MAX_PLANES; i++)
+ 		msr_writel(ctx, vb->stride[i], reg + i * 4);
+ 
+-	/* offsets? */
++	/* where the picture starts in each plane: y << 16 | x */
+ 	reg = IS_SRC(frm) ? 0x1e8 : 0x2cc;
++	msr_writel(ctx, frm->crop.top << 16 | frm->crop.left, reg);
++	msr_writel(ctx, frm->crop.top / frm->info->vdiv << 16 |
++			frm->crop.left / frm->info->hdiv, reg + 4);
++	msr_writel(ctx, frm->crop.top << 16 | frm->crop.left, reg + 8);
+ 
+ 	/* component order, so hw can normalize */
+ 	reg = IS_SRC(frm) ? 0x1f8 : 0x2d8;
+@@ -266,8 +270,8 @@ static void configure_fmt(struct msr_ctx *ctx, struct msr_vb_buffer *vb,
+ 			MSR_FMT_COMP2(fmt->comp_order[2]) |
+ 			MSR_FMT_COMP3(fmt->comp_order[3]), reg);
+ 
+-	msr_writel(ctx, frm->pix.width, reg + 4);
+-	msr_writel(ctx, frm->pix.height, reg + 8);
++	msr_writel(ctx, frm->run.w, reg + 4);
++	msr_writel(ctx, frm->run.h, reg + 8);
+ 
+ 	/* plane sizes */
+ 	reg = IS_SRC(frm) ? 0x234 : 0x308;
+@@ -594,12 +598,21 @@ configure:
+ 		readl_relaxed(msr->base + 0x3800));
+ }
+ 
++static void fill_run(struct msr_frame *frm)
++{
++	frm->run.w = frm->crop.width ? frm->crop.width : frm->pix.width;
++	frm->run.h = frm->crop.height ? frm->crop.height : frm->pix.height;
++}
++
+ static void msr_hw_start(struct msr_ctx *ctx,
+ 			 struct msr_vb_buffer *src, struct msr_vb_buffer *dst)
+ {
+ 	struct msr_dev *msr = ctx->msr;
+ 	const struct msr_fmt *dstf = ctx->dst.fmt, *srcf = ctx->src.fmt;
+ 
++	fill_run(&ctx->dst);
++	fill_run(&ctx->src);
++
+ 	/* reset */
+ 	writel(1, msr->base + 0x4);
+ 	writel(0, msr->base + 0x4);
+diff --git a/msr.c b/msr.c
+index 987ae6d..eda79a8 100644
+--- a/msr.c
++++ b/msr.c
+@@ -429,8 +429,7 @@ static void msr_buf_return_buffers(struct vb2_queue *q,
+  * (msr_hw in msr-hw.c: 16, as the Asahi driver declares it; the step and
+  * inverse-step registers hold the ratio with 22 fraction bits in 32 bits,
+  * so it is also well inside what they can express). The scaler pairs the
+- * frames' widths and heights as configure_scaling() does; the crop and
+- * compose rectangles are not programmed, so they do not enter the ratio.
++ * crop and compose rectangles as configure_scaling() does.
+  */
+ static bool msr_ratio_ok(u32 src, u32 dst, u32 max)
+ {
+@@ -453,11 +452,11 @@ static int msr_buf_start_streaming(struct vb2_queue *q, unsigned int count)
+ 	int ret;
+ 
+ 	/* a later S_FMT of the source can leave a destination out of range */
+-	if (!msr_ratio_ok(ctx->src.pix.width, ctx->dst.pix.width, max) ||
+-	    !msr_ratio_ok(ctx->src.pix.height, ctx->dst.pix.height, max)) {
++	if (!msr_ratio_ok(ctx->src.crop.width, ctx->dst.crop.width, max) ||
++	    !msr_ratio_ok(ctx->src.crop.height, ctx->dst.crop.height, max)) {
+ 		msr_dbg(1, msr, "scaling %ux%u to %ux%u exceeds %u:1\n",
+-			ctx->src.pix.width, ctx->src.pix.height,
+-			ctx->dst.pix.width, ctx->dst.pix.height, max);
++			ctx->src.crop.width, ctx->src.crop.height,
++			ctx->dst.crop.width, ctx->dst.crop.height, max);
+ 		msr_buf_return_buffers(q, VB2_BUF_STATE_QUEUED);
+ 		return -EINVAL;
+ 	}
+@@ -589,6 +588,8 @@ static void msr_fill_frame(struct msr_frame *f)
+ {
+ 	f->info = v4l2_format_info(f->pix.pixelformat);
+ 	f->yuv = v4l2_is_format_yuv(f->info);
++	/* a new format starts with the whole frame; an older rectangle may not fit it */
++	f->crop = (struct v4l2_rect) { .width = f->pix.width, .height = f->pix.height };
+ }
+ 
+ static int msr_open(struct file *file)
+@@ -920,11 +921,21 @@ static int vidioc_s_selection(struct file *file, void *priv,
+ 		return -EINVAL;
+ 	}
+ 
++	/* the rectangle is read for every job, its ratio checked once */
++	if (vb2_is_streaming(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, s->type)))
++		return -EBUSY;
++
+ 	if (s->r.top < 0 || s->r.left < 0) {
+ 		msr_dbg(1, msr, "doesn't support negative values for top & left.\n");
+ 		return -EINVAL;
+ 	}
+ 
++	/* whole chroma samples */
++	s->r.left = round_down(s->r.left, f->info->hdiv);
++	s->r.top = round_down(s->r.top, f->info->vdiv);
++	s->r.width = round_down(s->r.width, f->info->hdiv);
++	s->r.height = round_down(s->r.height, f->info->vdiv);
++
+ 	if (s->r.left + s->r.width > f->pix.width ||
+ 	    s->r.top + s->r.height > f->pix.height ||
+ 	    s->r.width < msr->hw->min_width || s->r.height < msr->hw->min_height) {
+diff --git a/msr.h b/msr.h
+index 281f6a8..ac76298 100644
+--- a/msr.h
++++ b/msr.h
+@@ -34,6 +34,10 @@ struct msr_frame {
+ 	const struct v4l2_format_info *info;
+ 	struct v4l2_pix_format_mplane pix;
+ 	struct v4l2_rect crop;
++	/* the part of the frame that a job reads or writes */
++	struct {
++		u32 w, h;
++	} run;
+ };
+ 
+ #define IS_SRC(f)	((f)->type == MSR_SRC)
