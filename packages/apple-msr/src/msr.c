@@ -769,9 +769,9 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	 * of range.
 	 */
 	if (V4L2_TYPE_IS_CAPTURE(f->type)) {
-		pix_fmt->width = msr_limit_ratio(pix_fmt->width, ctx->src.pix.width,
+		pix_fmt->width = msr_limit_ratio(pix_fmt->width, ctx->src.crop.width,
 						 hw->max_scaling_factor);
-		pix_fmt->height = msr_limit_ratio(pix_fmt->height, ctx->src.pix.height,
+		pix_fmt->height = msr_limit_ratio(pix_fmt->height, ctx->src.crop.height,
 						  hw->max_scaling_factor);
 	}
 
@@ -936,8 +936,10 @@ static int vidioc_s_selection(struct file *file, void *priv,
 	s->r.width = round_down(s->r.width, f->info->hdiv);
 	s->r.height = round_down(s->r.height, f->info->vdiv);
 
-	if (s->r.left + s->r.width > f->pix.width ||
-	    s->r.top + s->r.height > f->pix.height ||
+	/* sizes first, so that the positions are compared without wrapping */
+	if (s->r.width > f->pix.width || s->r.height > f->pix.height ||
+	    s->r.left > f->pix.width - s->r.width ||
+	    s->r.top > f->pix.height - s->r.height ||
 	    s->r.width < msr->hw->min_width || s->r.height < msr->hw->min_height) {
 		msr_dbg(1, msr, "unsupported crop value.\n");
 		return -EINVAL;

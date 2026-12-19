@@ -265,7 +265,15 @@ matches, and its luma PSNR against swscale lanczos falls from 53.2 to
 31.9 dB.
 
 Five such streams ran for 15 minutes (22 500 output frames, five a second
-each) without an error, a dropped frame or memory growth.
+each) without an error, a dropped frame or memory growth. The soak and the
+control were run before two fixes from review; the comparison in the table
+was repeated with them, with the same result:
+
+- The bounds check added position and size in 32 bits, so a 128-pixel frame
+  accepted a crop of 4294967232 pixels at 128. It is refused now.
+- The limit on the destination's size, applied when its format is set, used
+  the whole source frame: 4096 pixels cropped to 256 could not go to 64.
+  It uses the crop now; without a crop 4096 still goes no lower than 256.
 
 Only a source crop at the top left corner was run. Other offsets and the
 compose rectangle were not.
