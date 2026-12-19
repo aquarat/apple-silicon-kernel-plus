@@ -23,7 +23,7 @@ jobs:
         run: container/install-tools.sh dtc   # dtc: the apple-pmp-enable tests
       - name: shellcheck
         run: |
-          shellcheck -x scripts/*.sh container/install-tools.sh tests/kernel-build-check/*.sh tests/btrfs-fsverity-guest/*.sh \
+          shellcheck -x scripts/*.sh container/install-tools.sh tests/kernel-build-check/*.sh tests/btrfs-fsverity-guest/*.sh tests/apple-ane/*.sh \
             packages/apple-ave/files/ave-load packages/apple-ave/firmware/install-firmware \
             packages/mesa-honeykrisp-plus/honeykrisp-plus packages/mesa-coopmat/with-coopmat \
             packages/apple-pmp-enable/apple-pmp-enable
@@ -40,6 +40,8 @@ jobs:
         run: python3 scripts/bench-charts.py --check
       - name: kernel-build-check tests (synthetic tree)
         run: tests/kernel-build-check/test-owning-dirs.sh
+      - name: apple-ane completion wait test (simulated jobs)
+        run: tests/apple-ane/run.sh
       - name: apple-ave tests (synthetic files, no network)
         run: python3 -m unittest discover -s packages/apple-ave/tests -v
       - name: apple-pmp-enable tests (the 7.3.4 and 7.3.7 device trees, a fake machine)
