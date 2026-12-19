@@ -36,7 +36,8 @@ restart.
   conversion; 90-degree rotation and flips; MMAP and DMABUF buffers on both
   queues. Which of these have been checked on hardware, and how well they
   match a software reference, is in docs/apple-msr.md.
-- The crop selection is accepted but not applied by the hardware yet.
+- The crop (source) and compose (destination) rectangles are applied, in
+  whole chroma samples; they cannot change while their queue is streaming.
 - GStreamer's `v4l2convert` element uses it (scaling and conversion in a
   pipeline, with dma-buf to and from decoders and encoders). FFmpeg has no
   V4L2 mem2mem scaling filter upstream.
@@ -95,6 +96,9 @@ restart.
   `gen-msr-gamma.py` into `src/msr-gamma.h` from the published curves
   (BT.709, sRGB, DCI-P3, SMPTE ST 2084) in the format the block reads
   them; the old tables made BT.709 to sRGB too dark (white 204 of 255).
+- 0011: the crop and compose rectangles are programmed, as in the Asahi
+  7.3.7 driver. A new format resets them, and the ratio limit of 0007
+  applies to them.
 
 Two errors in the t600x device trees are fixed by kernel patches: the MSR
 interrupt numbers are off by 100 (`packages/kernel/patches/0080-*`), and the
