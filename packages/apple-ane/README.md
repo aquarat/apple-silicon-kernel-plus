@@ -10,8 +10,8 @@ and `rpmbuild --rebuild` on the resulting SRPM. Install the `apple-ane`
 RPM and the matching kernel-devel package. For the selected running kernel:
 
 ```sh
-sudo dkms add apple-ane/0.5.14.8
-sudo dkms install apple-ane/0.5.14.8 -k "$(uname -r)"
+sudo dkms add apple-ane/0.5.14.9
+sudo dkms install apple-ane/0.5.14.9 -k "$(uname -r)"
 sudo modprobe apple-ane enable=1
 ```
 
@@ -32,7 +32,7 @@ rejects an absent or incompatible tree. Do not substitute generic DART
 compatibles. Once enabled, the provider stays resident until the next
 boot. Its scoped sleep callbacks passed a platform PM test; unattended
 system sleep has not been qualified. Use a separate test boot.
-Remove the DKMS installation with `dkms remove apple-ane/0.5.14.8 --all`
+Remove the DKMS installation with `dkms remove apple-ane/0.5.14.9 --all`
 before removing the RPM. Run that on a boot where ANE is not in use.
 
 Optional (0.5.14.5): `perf_level=5` raises the engine's performance level
@@ -51,6 +51,13 @@ only once the engine has been busy that long within `perf_window_ms`
 (default 1000), so short, sporadic work stays at the boot level. All
 knobs are module parameters (for example in `/etc/modprobe.d`) and
 sysfs files; see [the driver notes](../../docs/apple-ane.md#m1-pro-and-the-sustained-busy-policy-05148).
+
+Completion wait (0.5.14.9): `tm_wait` selects how a submit waits for its
+job: `0` (default) polls every microsecond as before, `1` sleeps through
+most of the program's usual time and then polls in steps of at most
+`tm_poll_max_us` (default 50). It can be changed at run time in
+`/sys/module/ane/parameters/tm_wait`; `tm_wait_state` in the device's sysfs
+directory counts looks and sleeps and how late completions were noticed. See [the driver notes](../../docs/apple-ane.md#completion-wait-05149).
 
 Per-client usage (0.5.14.7): `/proc/<pid>/fdinfo/<fd>` of an open
 `/dev/accel/accel0` carries the standard DRM client keys:

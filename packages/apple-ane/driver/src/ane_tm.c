@@ -3,8 +3,12 @@
 
 #include <linux/device.h>
 #include <linux/iopoll.h>
-#include <linux/regmap.h>
+#include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/regmap.h>
+#include <linux/sched.h>
+#include <linux/sysfs.h>
+#include <linux/timex.h>
 #include "ane_tm.h"
 
 #define ANE_TM_TIMEOUT_MIN_MS 100
@@ -32,6 +36,58 @@ static const struct kernel_param_ops ane_tm_timeout_ops = {
 
 module_param_cb(tm_timeout_ms, &ane_tm_timeout_ops, &tm_timeout_ms, 0644);
 MODULE_PARM_DESC(tm_timeout_ms, "M1 task completion timeout in ms (100-10000, default 1000)");
+
+/*
+ * How a submit waits for its completion events:
+ *   0  poll with a 1 us sleep (every driver before 0.5.14.9)
+ *   1  sleep through most of the program's usual time, then poll in steps of
+ *      at most tm_poll_max_us
+ * Read once per job, so it can be changed at any time. Writing it also
+ * forgets what was learned. The engine's interrupt is no alternative: it
+ * stays silent when a job ends (docs/apple-ane.md).
+ */
+enum { ANE_WAIT_POLL, ANE_WAIT_ADAPTIVE, ANE_WAIT_MODES };
+static unsigned int tm_wait;
+static atomic_t tm_wait_gen = ATOMIC_INIT(0);
+
+static int ane_tm_wait_set(const char *val, const struct kernel_param *kp)
+{
+	unsigned int mode;
+	int err;
+
+	err = kstrtouint(val, 0, &mode);
+	if (err)
+		return err;
+	if (mode >= ANE_WAIT_MODES)
+		return -EINVAL;
+	WRITE_ONCE(*(unsigned int *)kp->arg, mode);
+	atomic_inc(&tm_wait_gen);
+	return 0;
+}
+
+static const struct kernel_param_ops ane_tm_wait_ops = {
+	.set = ane_tm_wait_set,
+	.get = param_get_uint,
+};
+
+module_param_cb(tm_wait, &ane_tm_wait_ops, &tm_wait, 0644);
+MODULE_PARM_DESC(tm_wait, "Wait for completion by 0 = 1 us poll (default), 1 = learned sleep, then coarse poll (counted as I/O wait)");
+
+#define ANE_TM_POLL_MAX_US 1000
+static unsigned int tm_poll_max_us = 50;
+
+static int ane_tm_poll_max_set(const char *val, const struct kernel_param *kp)
+{
+	return param_set_uint_minmax(val, kp, 1, ANE_TM_POLL_MAX_US);
+}
+
+static const struct kernel_param_ops ane_tm_poll_max_ops = {
+	.set = ane_tm_poll_max_set,
+	.get = param_get_uint,
+};
+
+module_param_cb(tm_poll_max_us, &ane_tm_poll_max_ops, &tm_poll_max_us, 0644);
+MODULE_PARM_DESC(tm_poll_max_us, "Longest step between polls with tm_wait=1, in us (1-1000, default 50)");
 
 #define ANE_TQ_COUNT 8
 static const int TQ_PRTY_TABLE[ANE_TQ_COUNT] = { 0x1, 0x2, 0x3,	 0x4,
@@ -159,23 +215,161 @@ static int ane_tm_collect_events(struct ane_device *ane,
 			tm_read32(ane, TM_IRQ_UNK2(line));
 			ane->last_info = info;
 			if (req && info == (0x05000000 | (req->nid << 16) |
-					    (req->td_count - 1)))
+					    (req->td_count - 1))) {
 				*finished |= BIT(line);
+				ane->wait.end_tmst = ane->last_tmst;
+			}
 		}
+		ane->wait.events += count;
 	}
 	tm_write32(ane, TM_IRQ_ACK, tm_read32(ane, TM_IRQ_ACK) | 2);
 	return *finished == 3 && (tm_read32(ane, TM_STATUS) & TM_IS_IDLE);
 }
 
+static int ane_tm_look(struct ane_device *ane, struct ane_request *req,
+		       u32 *finished)
+{
+	ane->wait.looks++;
+	return ane_tm_collect_events(ane, req, finished);
+}
+
+/*
+ * Sleep as a wait for a device. The time between two jobs is the client's
+ * own work on the CPU; without the hint a frequency governor sees a mostly
+ * idle task and runs that work at a low clock, which the 1 us poll avoided
+ * by never letting the CPU rest. The system's I/O wait and I/O pressure
+ * figures include these sleeps.
+ */
+static void ane_tm_sleep(u64 us)
+{
+	unsigned int iowait = current->in_iowait;
+
+	current->in_iowait = 1;
+	usleep_range(us, us + ane_wait_slack_us(us));
+	current->in_iowait = iowait;
+}
+
+/*
+ * Sleep until the job is worth looking at, look, repeat. Returns what
+ * ane_tm_collect_events() returned last, or -ETIMEDOUT. The last look is
+ * always made after the deadline, as read_poll_timeout() does. *blind says
+ * that the job ended during the long sleep.
+ */
+static int ane_tm_wait(struct ane_device *ane, struct ane_request *req,
+		       struct ane_wait_est *est, u64 start, u64 timeout,
+		       bool *blind, u32 *finished)
+{
+	const u64 max_ns = READ_ONCE(tm_poll_max_us) * (u64)NSEC_PER_USEC;
+	u64 elapsed, sleep;
+	int status;
+
+	*blind = false;
+	for (;;) {
+		elapsed = ktime_get_ns() - start;
+		status = ane_tm_look(ane, req, finished);
+		if (status)
+			return status;
+		if (elapsed >= timeout)
+			return -ETIMEDOUT;
+
+		/* Once a terminal event is here the rest follows at once. */
+		*blind = !*finished && elapsed < ane_wait_first(est);
+		sleep = *finished ? ANE_WAIT_POLL_MIN_NS
+				  : ane_wait_sleep(est, elapsed, max_ns);
+		sleep = div_u64(min(sleep, timeout - elapsed), NSEC_PER_USEC) + 1;
+		ane->wait.sleeps++;
+		ane_tm_sleep(sleep);
+	}
+}
+
+/* Upper bounds of the tm_wait_state lateness classes, in us. The classes
+ * do not overlap: late_us_5_20 counts 5 us up to 20 us. */
+static const u32 ane_wait_late_us[ANE_WAIT_LATE_CLASSES - 1] = { 5, 20, 50, 100, 1000 };
+
+/*
+ * The event timestamp counts at 24 MHz. If it is the low half of the CPU's
+ * own counter, which a job's end lying between push and now confirms, it
+ * says when the engine finished. Returns the job's true length, or 0.
+ */
+static u64 ane_tm_account(struct ane_device *ane, u64 push_cycles, u64 now_cycles)
+{
+	struct ane_wait *w = &ane->wait;
+	u64 ran = now_cycles - push_cycles;
+	u32 late = (u32)now_cycles - w->end_tmst;
+	unsigned int class = 0;
+	u64 late_ns;
+
+	if (late > ran) {
+		w->clock_mismatch++;
+		return 0;
+	}
+	late_ns = div_u64((u64)late * 125, 3);
+	w->late_ns += late_ns;
+	w->late_last_ns = late_ns;
+	while (class < ARRAY_SIZE(ane_wait_late_us) &&
+	       late_ns >= (u64)ane_wait_late_us[class] * NSEC_PER_USEC)
+		class++;
+	w->late_class[class]++;
+	return div_u64((ran - late) * 125, 3);
+}
+
+static const char *const ane_wait_names[ANE_WAIT_MODES] = { "poll", "adaptive" };
+
+ssize_t ane_tm_wait_state_emit(struct ane_device *ane, char *buf)
+{
+	struct ane_wait *w = &ane->wait;
+	unsigned int mode = READ_ONCE(tm_wait);
+	unsigned int programs = 0;
+	int len;
+
+	lockdep_assert_held(&ane->engine_lock);
+	for (unsigned int i = 0; i < ANE_WAIT_PROGRAMS; i++)
+		programs += !!w->table.est[i].jobs;
+	len = sysfs_emit(buf,
+			 "mode %s\njobs %llu\nlooks %llu\nsleeps %llu\nevents %llu\nblind %llu\n"
+			 "clock_mismatch %llu\nlate_ns %llu\nlate_last_ns %llu\nprograms %u\n",
+			 ane_wait_names[mode], w->jobs, w->looks, w->sleeps, w->events,
+			 w->blind, w->clock_mismatch, w->late_ns, w->late_last_ns, programs);
+	for (unsigned int i = 0; i < ANE_WAIT_LATE_CLASSES - 1; i++)
+		len += sysfs_emit_at(buf, len, "late_us_%u_%u %llu\n",
+				     i ? ane_wait_late_us[i - 1] : 0,
+				     ane_wait_late_us[i], w->late_class[i]);
+	len += sysfs_emit_at(buf, len, "late_us_%u_up %llu\n",
+			     ane_wait_late_us[ANE_WAIT_LATE_CLASSES - 2],
+			     w->late_class[ANE_WAIT_LATE_CLASSES - 1]);
+	return len;
+}
+
 int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
 {
+	const unsigned int mode = READ_ONCE(tm_wait);
+	const u64 timeout_us = READ_ONCE(tm_timeout_ms) * 1000ull;
+	struct ane_wait *w = &ane->wait;
+	struct ane_wait_est *est = NULL;
+	bool blind = false;
+	u64 start, push_cycles, ran, exact, looks;
 	u32 finished = 0;
 	const char *why = "timeout";
 	int err, status;
+	int gen = atomic_read(&tm_wait_gen);
 
 	lockdep_assert_held(&ane->engine_lock);
 	ane->last_overflow = 0;
 	ane->last_info = 0;
+	if (w->gen != gen) {
+		w->gen = gen;
+		memset(&w->table, 0, sizeof(w->table));
+	}
+	if (mode != ANE_WAIT_POLL) {
+		const struct ane_wait_key key = {
+			.cmd_iova = req->bar[0],
+			.btsp_iova = req->btsp_iova,
+			.td_count = req->td_count,
+			.level = ane->perf.raised,
+		};
+
+		est = ane_wait_lookup(&w->table, &key);
+	}
 
 	err = ane_tm_collect_events(ane, NULL, &finished);
 	if (err < 0) {
@@ -183,16 +377,32 @@ int ane_tm_execute(struct ane_device *ane, struct ane_request *req)
 		goto wedge;
 	}
 	wmb();
+	push_cycles = get_cycles();
+	start = ktime_get_ns();
 	ane_tm_push_tq(ane, req);
-	err = read_poll_timeout(ane_tm_collect_events, status, status != 0,
-				1, READ_ONCE(tm_timeout_ms) * 1000, false,
-				ane, req, &finished);
+	looks = w->looks;
+	if (mode == ANE_WAIT_POLL) {
+		err = read_poll_timeout(ane_tm_look, status, status != 0,
+					1, timeout_us, false, ane, req, &finished);
+		w->sleeps += w->looks - looks - 1;
+	} else {
+		status = ane_tm_wait(ane, req, est, start,
+				     timeout_us * NSEC_PER_USEC, &blind, &finished);
+		err = status == -ETIMEDOUT ? status : 0;
+	}
 	if (!err && status < 0) {
 		err = status;
 		why = "event count above line depth";
 	}
 	if (err)
 		goto wedge;
+	exact = ane_tm_account(ane, push_cycles, get_cycles());
+	ran = ktime_get_ns() - start;
+	w->jobs++;
+	if (est) {
+		w->blind += blind;
+		ane_wait_learn(est, exact ?: ran, exact, blind);
+	}
 	status = tq_read32(ane, TQ_NID1(req->qid));
 	if (((status >> 8) & 0xff) != req->nid) {
 		err = -EIO;

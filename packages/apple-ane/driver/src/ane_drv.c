@@ -582,9 +582,24 @@ static ssize_t scratch_intact_show(struct device *dev, struct device_attribute *
 }
 static DEVICE_ATTR_RO(scratch_intact);
 
+/* How submits wait for completion and how late they notice it (tm_wait). */
+static ssize_t tm_wait_state_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ane_device *ane = dev_get_drvdata(dev);
+	ssize_t len;
+
+	mutex_lock(&ane->engine_lock);
+	len = ane_tm_wait_state_emit(ane, buf);
+	mutex_unlock(&ane->engine_lock);
+	return len;
+}
+static DEVICE_ATTR_RO(tm_wait_state);
+
 static struct attribute *ane_dev_attrs[] = {
 	&dev_attr_wedged.attr,
 	&dev_attr_scratch_intact.attr,
+	&dev_attr_tm_wait_state.attr,
 	NULL,
 };
 
@@ -1174,8 +1189,9 @@ static int ane_platform_probe(struct platform_device *pdev)
 		err = ane->irq;
 		goto detach_genpd;
 	}
-	/* Poll the engine's completion events. The DART fault IRQ remains
-	 * entirely under apple-dart's control, including during a job. */
+	/* Poll the engine's completion events: this IRQ stays silent when a
+	 * job ends. The DART fault IRQ remains entirely under apple-dart's
+	 * control, including during a job. */
 
 	/* Mapping only; no register access happens while unpowered. */
 	ane->engine = devm_platform_ioremap_resource_byname(pdev, "engine");

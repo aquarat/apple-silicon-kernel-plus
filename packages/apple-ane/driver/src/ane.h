@@ -16,6 +16,7 @@
 #include <drm/drm_mm.h>
 
 #include "ane_stats.h"
+#include "ane_wait.h"
 #include "ane_perf.h"
 
 /* Quoted so this tree's copy wins over any stray one in the kernel
@@ -23,6 +24,22 @@
 #include "uapi/drm/ane_accel.h"
 
 struct device_node;
+
+#define ANE_WAIT_LATE_CLASSES 6
+
+/* Completion wait (ane_tm.c), under engine_lock. */
+struct ane_wait {
+	struct ane_wait_table table;
+	int gen;			/* tm_wait write last acted on */
+	u32 end_tmst;			/* timestamp of the last terminal event */
+
+	/* Statistics since probe, over every mode: compare readings. */
+	u64 jobs, looks, sleeps, events;
+	u64 blind;			/* ended during the long sleep */
+	u64 clock_mismatch;
+	u64 late_ns, late_last_ns;	/* from the engine's end to noticing it */
+	u64 late_class[ANE_WAIT_LATE_CLASSES];
+};
 
 struct ane_device {
 	struct drm_device drm;
@@ -76,6 +93,8 @@ struct ane_device {
 
 	/* Busy-queue performance level (ane_perf.c). */
 	struct ane_perf perf;
+
+	struct ane_wait wait;
 };
 
 /*
