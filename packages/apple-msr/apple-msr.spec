@@ -5,7 +5,7 @@
 %global base_kernel 7.3.4-900.asahiwip.plus5.fc44
 
 Name:           apple-msr
-Version:        7.3.4.5
+Version:        7.3.4.6
 Release:        1%{?dist}
 Summary:        Apple MSR scaler and colour-space converter driver (DKMS source)
 License:        GPL-2.0-only
@@ -43,8 +43,8 @@ apple-silicon-kernel-plus kernel %{base_kernel}, plus:
 - Lanczos polyphase filters (the driver had nearest neighbour), centred
   sampling and native 4:2:0 chroma: on an M2 NV12 scaling matches good
   software scalers and runs about 1.5x faster.
-Works on M2 (t8112). M1 Pro/Max (t600x): jobs still end with the block's
-timeout; not usable there yet.
+Works on M2 (t8112) and, with t600x=1, on the one M1 Max (t6001) tested.
+M1 Pro and M1 Ultra are not tested.
 
 msr-overlay adds the MSR node and its DART to the running device tree of a
 t6000, t6001 or t8112 machine whose boot device tree has none (Asahi trees
@@ -99,6 +99,11 @@ dkms remove -m apple-msr -v %{version} --all --rpm_safe_upgrade >/dev/null 2>&1 
 %{_unitdir}/apple-msr-overlay.service
 
 %changelog
+* Fri Dec 18 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.6-1
+- The MSR works on an M1 Max: msr-overlay describes the t600x DART as
+  apple,t8110-dart alone. It listed apple,t6000-dart first, as the Asahi
+  tree does, which selects another register layout, so the DART was never
+  set up and every job timed out. t600x stays opt-in (t600x=1).
 * Thu Dec 03 2026 aquarat <3090997+aquarat@users.noreply.github.com> - 7.3.4.5-1
 - New 0010: the de-gamma and en-gamma tables are generated from the
   published curves (gen-msr-gamma.py) in the format the block reads them

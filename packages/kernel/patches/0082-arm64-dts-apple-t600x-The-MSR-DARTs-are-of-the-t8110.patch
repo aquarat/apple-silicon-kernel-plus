@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aquarat <3090997+aquarat@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 21:30:00 +0000
+Subject: [PATCH] arm64: dts: apple: t600x: The MSR DARTs are of the t8110 type
+
+The DARTs of the two MSR scalers list "apple,t6000-dart" before
+"apple,t8110-dart". The first match wins, so the driver uses the t6000
+register layout, but Apple's device trees for t6001 and t6002 describe
+these DARTs as dart,t8110, like the video decoder's, which this file
+gives "apple,t8110-dart" alone. With the wrong layout the page table and
+the translation enable bit go to registers that are something else, the
+DART's streams stay disabled, and faults are looked for in the wrong
+place: every scaler job stalls until the block's own timeout, with no
+fault reported.
+
+Use "apple,t8110-dart" alone. Tested on a 14-inch M1 Max MacBook Pro
+(t6001, msr0, the same node added at run time): with the old compatible
+the job times out and the DART's stream enable register reads 0; with
+this one every job completes.
+
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: aquarat <3090997+aquarat@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/apple/t600x-dieX.dtsi | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
+index 62470f6..480081a 100644
+--- a/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
++++ b/arch/arm64/boot/dts/apple/t600x-dieX.dtsi
+@@ -490,7 +490,7 @@
+ 	};
+ 
+ 	DIE_NODE(msr_dart0): iommu@40b200000 {
+-		compatible = "apple,t6000-dart", "apple,t8110-dart";
++		compatible = "apple,t8110-dart";
+ 		reg = <0x4 0xb200000 0x0 0x4000>;
+ 		interrupt-parent = <&aic>;
+ 		interrupts = <AIC_IRQ DIE_NO 1086 IRQ_TYPE_LEVEL_HIGH>;
+@@ -520,7 +520,7 @@
+ 	};
+ 
+ 	DIE_NODE(msr_dart1): iommu@505200000 {
+-		compatible = "apple,t6000-dart", "apple,t8110-dart";
++		compatible = "apple,t8110-dart";
+ 		reg = <0x5 0x5200000 0x0 0x4000>;
+ 		interrupt-parent = <&aic>;
+ 		interrupts = <AIC_IRQ DIE_NO 1092 IRQ_TYPE_LEVEL_HIGH>;
+-- 
+2.55.0
+

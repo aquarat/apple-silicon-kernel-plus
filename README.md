@@ -27,7 +27,7 @@ Linux or Fedora; report them here.
 | `apple-silicon-thunderbolt` | udev rules: NVMe power-state transitions (APST) off for drives in Thunderbolt enclosures (they drop the USB4 link otherwise), threaded NAPI with GRO off for Thunderbolt networking. [packages/apple-silicon-thunderbolt](packages/apple-silicon-thunderbolt) | experimental | yes, `1.1-1` |
 | `dkms-apple-avd` | The Asahi AVD video decoder driver with fixes for long-running streams, built by DKMS. [packages/apple-avd](packages/apple-avd) | stable | yes, `7.3.1.2-1` |
 | `apple-ave`, `dkms-apple-ave` | A V4L2 H.264/HEVC encoder driver for the AVE block, reverse engineered, and `apple-ave-fetch-firmware`, which makes its firmware files on your Mac from Apple's own image. No Apple firmware or Apple data included. [packages/apple-ave](packages/apple-ave) | **experimental** ([why](packages/apple-ave/README.md#status)) | yes, `0.99.6-3` |
-| `dkms-apple-msr` | The Asahi MSR scaler and colour-space converter driver (V4L2 mem2mem) with fixes and real scaling filters, and `msr-overlay`, which adds the MSR node to a running device tree that has none. [packages/apple-msr](packages/apple-msr), [docs/apple-msr.md](docs/apple-msr.md) | **works on M2 (t8112); M1 Pro/Max/Ultra unsupported** ([status](docs/apple-msr.md#status-works-on-m2-t8112-m1-promaxultra-t600x-unsupported)) | no |
+| `dkms-apple-msr` | The Asahi MSR scaler and colour-space converter driver (V4L2 mem2mem) with fixes and real scaling filters, and `msr-overlay`, which adds the MSR node to a running device tree that has none. [packages/apple-msr](packages/apple-msr), [docs/apple-msr.md](docs/apple-msr.md) | **works on M2 (t8112); opt-in on M1 Max (one tested); M1 Pro/Ultra untested** ([status](docs/apple-msr.md#status-works-on-m2-t8112-opt-in-on-m1-max-t6001)) | no |
 | `apple-ane` | Explicit-load H13 Neural Engine DKMS sources for the 14-inch M1 Max MacBook Pro. [Installation and qualification](docs/apple-ane.md) | Packaged inference verified on J314c; actual system sleep untested | no |
 | `mesa-honeykrisp-plus` | Mesa's Asahi Vulkan driver (Honeykrisp) for macOS guests' GPU, from the `honeykrisp-plus` branch (the default) of [aquarat/mesa](https://github.com/aquarat/mesa): shader compiler fixes for Metal shaders, fragment shader interlock and rasterization-order attachment access, plus the compute series of `mesa-coopmat`. Installed beside the system Mesa and used only through `VK_DRIVER_FILES` ([macOS guest GPU](#the-macos-guest-gpu)). [packages/mesa-honeykrisp-plus](packages/mesa-honeykrisp-plus) | experimental (Mesa 27.0.0-devel branch since 2026-12-01) | yes, `27.0.0~devel^20261201git574163f-1` |
 | `mesa-coopmat` | Mesa's Asahi Vulkan driver from the `honeykrisp-plus` branch of [aquarat/mesa](https://github.com/aquarat/mesa) (Mesa main + `VK_KHR_cooperative_matrix`; the same source as `mesa-honeykrisp-plus`), pinned to one commit, for GPU compute through ggml (llama.cpp, stable-diffusion.cpp). Its own versioned directory, opt-in per process with `with-coopmat <command>`; the system Mesa stays the default. [packages/mesa-coopmat](packages/mesa-coopmat) | experimental (new package) | yes, `27.0.0~devel^20261201git574163f-1` |
@@ -63,7 +63,7 @@ step.
 
 ## The kernel
 
-`7.3.8-900.asahiwip.plus2`: Fedora's `kernel-16k` packages (Fedora's
+`7.3.8-900.asahiwip.plus3`: Fedora's `kernel-16k` packages (Fedora's
 `kernel.spec` and configuration with `@asahi`'s configuration on top),
 built from the Asahi Linux tree's `asahi-wip` branch at `8e06d4a23bae`
 (Linux 7.3.8), plus:
@@ -224,8 +224,8 @@ As the sources state; "tested" means on at least one machine of that SoC.
 ## Kernel release naming
 
 The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`, now
-`7.3.8-900.asahiwip.plus2.fc44` (`uname -r`:
-`7.3.8-900.asahiwip.plus2.fc44.aarch64+16k`). `N` starts at 900 for each
+`7.3.8-900.asahiwip.plus3.fc44` (`uname -r`:
+`7.3.8-900.asahiwip.plus3.fc44.aarch64+16k`). `N` starts at 900 for each
 Linux version, above any release number `@asahi` uses (400 and up), so for
 the same Linux version this project's kernel sorts first; `plus<M>` goes up
 when only this project's patches, configs or packaging change. The history

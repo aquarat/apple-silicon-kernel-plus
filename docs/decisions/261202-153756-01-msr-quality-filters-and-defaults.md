@@ -50,3 +50,12 @@ driver does not perform.
   estimator programming is therefore not revisited for the package.
 - t600x is marked unsupported: the driver binds `apple,t6000-msr` only with
   `t600x=1`, and the overlay service acts on t8112 only.
+
+## Update (2026-12-18)
+
+- The t600x cause was the DART's type in the device tree, not the driver's
+  set-up steps ([apple-msr.md](../apple-msr.md#t600x-m1-promax)). It works on
+  one M1 Max with the defaults above.
+- t600x stays opt-in (`t600x=1`, no overlay service): one machine was
+  tested, and with a 7.3 boot tree that lacks 0080 and 0082 jobs still time
+  out.
