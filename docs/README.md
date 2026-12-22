@@ -22,9 +22,9 @@ here, and links between documents stay short.
 
 ### Kernel (`packages/kernel/patches/`)
 
-The current patch set is that of 7.3.8 `plus3`: the patches of 7.3.7 `plus5`,
-five fixes from 7.3.9 (0090-0094, `plus2`) and the t600x MSR DARTs' type
-(0082, `plus3`); that rebase (pins, what Asahi changed, checks) is in
+The current patch set is that of 7.3.8 `plus4`: the patches of 7.3.7 `plus5`,
+five fixes from 7.3.9 (0090-0094, `plus2`), the t600x MSR DARTs' type
+(0082, `plus3`) and the opt-in AMX context (0100, `plus4`); that rebase (pins, what Asahi changed, checks) is in
 [kernel-7.3.8-rebase.md](kernel-7.3.8-rebase.md). What the rebase from 7.3.4
 to 7.3.7 changed (pins, release ordering, the dropped 0040, configs, checks) is in
 [kernel-7.3.7-rebase.md](kernel-7.3.7-rebase.md), and the one from 7.3.1
@@ -86,6 +86,7 @@ to 7.3.7 changed (pins, release ordering, the dropped 0040, configs, checks) is 
 | `0081-arm64-dts-apple-t600x-t602x-Keep-die-1-s-MSRs-off-th.patch` | t6002/t6022 device trees: `APPLE_USE_PMP` builds (no effect without the flag) | [pmp-t6002-t8112.md](pmp-t6002-t8112.md#the-flag-build-and-pmp-dtb-0081) |
 | `0082-arm64-dts-apple-t600x-The-MSR-DARTs-are-of-the-t8110.patch` | t600x device trees: the MSR scaler's DART type (no job completed) | [apple-msr.md](apple-msr.md#t600x-m1-promax) |
 | `0090`-`0094` | fixes from 7.3.9: tls, signal, list_lru, MGLRU, af_key | [backports-7.3.9.md](backports-7.3.9.md) |
+| `0100-arm64-apple-Opt-in-AMX-context-for-user-tasks-t6001-.patch` | arm64: Apple AMX for user tasks, saved and cleared at every switch (`apple_amx=on`, M1 and M1 Max only, off by default) | [apple-amx-context.md](apple-amx-context.md) |
 
 Kernel configuration choices (`packages/kernel/configs/plus-aarch64.config`)
 are explained in [packages/kernel/README.md](../packages/kernel/README.md#configs)

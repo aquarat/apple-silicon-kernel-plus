@@ -32,7 +32,8 @@ The kernel is `<Linux version>-<N>.asahiwip.plus<M>.fc44`:
 | this project, 7.3.7 with memory latency and short bursts in `apple-cpu-memvote` (0059) | `7.3.7-900.asahiwip.plus5.fc44` | `7.3.7-900.asahiwip.plus5.fc44.aarch64+16k` |
 | this project, 7.3.8 (back to `plus1` for the new Linux version; the patches of 7.3.7 `plus5`; only built for tests) | `7.3.8-900.asahiwip.plus1.fc44` | `7.3.8-900.asahiwip.plus1.fc44.aarch64+16k` |
 | this project, 7.3.8 with five fixes from 7.3.9 (0090-0094) | `7.3.8-900.asahiwip.plus2.fc44` | `7.3.8-900.asahiwip.plus2.fc44.aarch64+16k` |
-| this project, now: 7.3.8 with the t600x MSR scaler's DART type corrected in the device trees (0082) | `7.3.8-900.asahiwip.plus3.fc44` | `7.3.8-900.asahiwip.plus3.fc44.aarch64+16k` |
+| this project, 7.3.8 with the t600x MSR scaler's DART type corrected in the device trees (0082) | `7.3.8-900.asahiwip.plus3.fc44` | `7.3.8-900.asahiwip.plus3.fc44.aarch64+16k` |
+| this project, now: 7.3.8 with the opt-in AMX context for user tasks (0100, off by default) | `7.3.8-900.asahiwip.plus4.fc44` | `7.3.8-900.asahiwip.plus4.fc44.aarch64+16k` |
 
 - The version is the Linux release the pinned Asahi commit is based on
   (`KERNEL_VERSION` in [`packages/kernel/kernel-plus.conf`](../packages/kernel/kernel-plus.conf)).

@@ -3,7 +3,7 @@
 **Experimental.** The kernel is built from the Asahi Linux kernel tree's
 `asahi-wip` branch (Linux 7.3.8, commit 8e06d4a23bae), not from a kernel
 `@asahi` has released (`@asahi` ships 7.3.4-401.asahi; this project's
-7.3.8-900.asahiwip.plus3 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
+7.3.8-900.asahiwip.plus4 sorts above it, so dnf keeps this COPR's kernel). `asahi-wip` is Asahi's integration branch: it
 carries work that is not in any Fedora Asahi Remix kernel yet. (7.2.15 was
 built from the `asahi-7.2.15-2` release tag instead.) The commit pinned here
 has not had the testing a `@asahi` release gets. If you want the stock kernel's stability, do not use this
@@ -430,6 +430,22 @@ apple-ane's optional busy-queue level; that tree needs apple-ane 0.5.14.5 or
 later (older drivers refuse its sixth power domain). Enabling the DKMS client
 requires a matching live bootloader DT. See [qualification and limitations](../../docs/apple-ane.md).
 
+### Apple AMX for user tasks, patch 0100
+
+- 0100: user programs can run Apple's AMX matrix instructions. The first one
+  traps and gives the task a 5,120-byte context. Before every switch away
+  from the task, the scheduler drains, saves and clears a live context and
+  closes the gate, because a core that powers down with a live context
+  crashes the machine. exec and exit clear it before the address space goes.
+  A `cpu_pm` notifier refuses power-down if a context is ever left live.
+  Signal frames carry a live context (`APPLE_AMX_MAGIC` record), ptrace and
+  core dumps see it (`NT_ARM_APPLE_AMX`), KVM guests never run on a host
+  context, and a CPU stopping for reboot, panic or kexec clears its own.
+  Built in (`CONFIG_ARM64_APPLE_AMX=y`) but off unless the kernel is booted
+  with `apple_amx=on`, on an M1 or M1 Max only; without the parameter an AMX
+  instruction gives `SIGILL`, as before. First in 7.3.8 `plus4`
+  ([docs/apple-amx-context.md](../../docs/apple-amx-context.md)).
+
 ## Thunderbolt in this kernel
 
 - `thunderbolt_apple` (the Apple host router driver, `USB4_APPLE_SOC=m`)
@@ -489,7 +505,7 @@ How new 7.2 symbols get their values, deterministically:
 reset driver as modules; `USB4_DEBUGFS_WRITE` and `USB4_DMA_TEST` (on in
 the lab kernel) off. `USB4_CONFIGFS` follows `USB4` (`def_tristate`), so it
 is `y`, as in the lab kernel. Also the options of the patches that need
-them (`PCIE_APPLE_APCIEC`, `INTERCONNECT_APPLE_PMP`, `APPLE_CPU_MEMVOTE`),
+them (`PCIE_APPLE_APCIEC`, `INTERCONNECT_APPLE_PMP`, `APPLE_CPU_MEMVOTE`, `ARM64_APPLE_AMX`),
 `VIDEO_APPLE_MSR=m` (new in the 7.3.4 tree), `HID_APPLE_ACTUATOR=m`
 (trackpad haptics of M2 and later MacBooks, new in the 7.3.7 tree), and for compressed swap
 ([docs/zram-zswap-config.md](../../docs/zram-zswap-config.md)):
