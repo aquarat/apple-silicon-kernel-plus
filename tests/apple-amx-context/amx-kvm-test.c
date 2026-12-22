@@ -154,7 +154,7 @@ int main(int argc, char **argv)
 	struct kvm_run *run;
 	uint8_t *ram, *host = NULL, *back = NULL;
 	uint64_t step = 0, esr = 0;
-	int kvm, vm, vcpu, i, n = 0, hostlive, cpu, done = 0, fail = 0, leak = 0;
+	int kvm, vm, vcpu, i, n = 0, hostlive, cpu, done = 0, fail = 0, leak = 0, ipa;
 	long sz;
 	cpu_set_t set;
 
@@ -172,7 +172,9 @@ int main(int argc, char **argv)
 	kvm = open("/dev/kvm", O_RDWR | O_CLOEXEC);
 	if (kvm < 0)
 		die("/dev/kvm");
-	vm = ioctl(kvm, KVM_CREATE_VM, 0);
+	/* The M1 (t8103) has a 36-bit IPA, below KVM's 40-bit default. */
+	ipa = ioctl(kvm, KVM_CHECK_EXTENSION, KVM_CAP_ARM_VM_IPA_SIZE);
+	vm = ioctl(kvm, KVM_CREATE_VM, ipa > 0 ? KVM_VM_TYPE_ARM_IPA_SIZE(ipa) : 0);
 	if (vm < 0)
 		die("KVM_CREATE_VM");
 	ram = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);

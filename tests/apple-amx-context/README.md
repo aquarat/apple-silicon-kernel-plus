@@ -2,7 +2,7 @@
 
 Tests for patch 0100 (`docs/apple-amx-context.md`): the kernel-managed AMX
 context for user tasks. Build with `make` (two static aarch64 binaries). Run
-as an ordinary user on an M1 Max booted with `apple_amx=on`; only `denied`
+as an ordinary user on an M1 or M1 Max booted with `apple_amx=on`; only `denied`
 and `amx-kvm-test probe` are meant for other boots too. `amx-kvm-test` needs
 `/dev/kvm`.
 

@@ -1,4 +1,4 @@
-# Apple AMX for user tasks (opt-in, M1 Max)
+# Apple AMX for user tasks (opt-in, M1 and M1 Max)
 
 Kernel patch `0100-arm64-apple-Opt-in-AMX-context-for-user-tasks-t6001-.patch`,
 first in 7.3.8 `plus4`. Tests: [tests/apple-amx-context](../tests/apple-amx-context/README.md).
@@ -8,7 +8,7 @@ first in 7.3.8 `plus4`. Tests: [tests/apple-amx-context](../tests/apple-amx-cont
 | package | `kernel` (`CONFIG_ARM64_APPLE_AMX=y`, built in) |
 | default | **off**: without the parameter an AMX instruction gives `SIGILL`, as before, and nothing else changes |
 | switch | `apple_amx=on` on the kernel command line; KVM may stay on |
-| hardware | M1 Max (t6001) only; the kernel refuses on every other SoC |
+| hardware | M1 (t8103) and M1 Max (t6001) only; the kernel refuses on every other SoC |
 | covered | switches, exit, exec, fork, signal frames, ptrace, core dumps, KVM guests, CPUs stopping for reboot, panic or kexec |
 | not covered | other SoCs; CPU hotplug (these CPUs cannot go offline) |
 
@@ -47,6 +47,10 @@ addresses. The operand takes the address in bits 55:0, so the top byte of a
 kernel address is cut off and bit 55 selects the kernel half. This was not
 known before this patch, and its self-test showed it (below).
 
+On the M1 (t8103) the gate-closed trap, the KVM guest behaviour and the
+kernel's own AMX at EL2 are the same. The fatal power-down with a live
+context was not provoked there; the patch never lets it happen on either SoC.
+
 ## How it works
 
 - **First use.** The EC `0x3f` trap from EL0 checks that the instruction word
@@ -79,7 +83,7 @@ known before this patch, and its self-test showed it (below).
   the handler's own context is discarded, so a frame built by hand without
   one leaves no live context (with ZA a missing record changes nothing).
   Once the feature is on, `AT_MINSIGSTKSZ` includes the record: 6,384 bytes
-  on the M1 Max.
+  on the M1 and the M1 Max.
 - **ptrace and core dumps.** The regset `NT_ARM_APPLE_AMX` (`0x4a0`) is a
   `struct apple_amx_state`: `flags` (bit 0 = live), three reserved words,
   then the 80 rows in the order X0-X7, Y0-Y7, Z0-Z63. `PTRACE_GETREGSET`
@@ -104,7 +108,7 @@ known before this patch, and its self-test showed it (below).
   - the trap handler clears a live context that no task owns;
   - kernel-side AMX instructions open the gate first if it is closed, so
     they never trap at EL2;
-  - CPU online and offline callbacks check the same things. These M1 Max
+  - CPU online and offline callbacks check the same things. These M1 and M1 Max
     CPUs cannot be taken offline, so this only runs at boot.
 
 The kernel says, at boot:
@@ -112,6 +116,8 @@ The kernel says, at boot:
 ```
 apple-amx: enabled for user tasks (t6001, VHE); experimental
 ```
+
+(`t8103` on an M1.)
 
 There is no HWCAP. A program finds out by trying: `SIGILL` means off.
 
@@ -133,7 +139,7 @@ restores and saves. Write it as root, pinned with `taskset`.
 14-inch MacBook Pro, M1 Max (J314c, t6001), on 22 December 2026, each boot a
 guarded one-shot trial with a dead-man timer and the hardware watchdog armed.
 
-### Lab kernel `plus3amx2` (7.3.8 `plus3` plus this patch; its 0100 is byte-identical to `plus4`'s), `apple_amx=on`, KVM on
+### M1 Max, lab kernel `plus3amx2` (7.3.8 `plus3` plus this patch; `plus4`'s 0100 differs only in also allowing t8103), `apple_amx=on`, KVM on
 
 | test | result |
 |---|---|
@@ -168,7 +174,35 @@ differences are within the drift of the idle baseline, so only its rates
 count. Switches cost only tasks that use AMX after being switched in;
 other switches cost one per-CPU load.
 
-### First lab kernel `plus3amx1` (no signal, ptrace or KVM support), `kvm-arm.mode=none`
+### M1: Mac mini (J274, t8103), lab kernel `plus3amx3`, `apple_amx=on`, KVM on
+
+One guarded one-shot boot on 22 December 2026. The lab kernel was `plus3amx2`
+plus a one-line change allowing t8103, which is in 0100 now; the rest of 0100
+is unchanged. CPUs 0-3 are E cores and 4-7 P cores.
+
+| test | result |
+|---|---|
+| default 7.3.8 `plus3` kernel, `denied` on CPUs 0 and 4; `amx-kvm-test probe` | `SIGILL`, ESR `0xfe000003`; the guest sees the same as on the M1 Max |
+| kernel self-test, CPUs 0, 4 and 7 | pass |
+| `fork 50`, `exec`, `kill 100`, `idle 100 20` on CPUs 0, 4 and 7 | pass; 1,038 power-downs |
+| `image 6 30`, `fma 6 30` | 1.2 M image checks, 5,627 FMA runs, 0 bad |
+| `signal 30`, `ptrace`, core dump | pass; 199,993 signals, 116 M checks, 0 bad |
+| `amx-kvm-test hostlive` on CPUs 0, 4 and 7, then 59,860 VMs on CPUs 0, 2, 4 and 6 under `image 4 60` and `fma 3 60` | 0 failures, 0 bad images |
+| sustained, 10 min: `image 4 600`, `fma 3 600`, `signal 600` and a loop of `hostlive` VMs and `fork 2` | 12.1 M image checks, 39,822 FMA runs, 3.9 M signals with 1.8 G checks, 428,556 VM and fork runs: 0 bad, 0 failed |
+| warnings | none; `idle_refused`, `offline_live`, `bad_owner`, `alloc_fail`, `guest_live` all 0 |
+
+| measurement | P core (CPU 4) | E core (CPU 0) |
+|---|---|---|
+| kernel restore / save (self-test, mean of 1,000) | 253 / 103 ns | 338 / 171 ns |
+| `switch` without / with live contexts | 2.13 / 3.29 µs | 4.52 / 6.11 µs |
+| extra cost per switch | 0.59 µs | 0.79 µs |
+| `peak` AMX FMA32 / NEON FMLA, fp32 | 1,408 / 94 GFLOP/s | 261 / 32.5 GFLOP/s |
+| whole-machine power (idle 4.7 W) | AMX 9.4 W, NEON 7.9 W | AMX 5.6 W, NEON 5.2 W |
+
+`amx-kvm-test` asks KVM for the largest guest address size the host supports:
+the M1's is 36 bits, below KVM's 40-bit default.
+
+### M1 Max, first lab kernel `plus3amx1` (no signal, ptrace or KVM support), `kvm-arm.mode=none`
 
 | test | result |
 |---|---|
@@ -179,16 +213,18 @@ other switches cost one per-CPU load.
 | `fma 10 60`, `image 20 60` | 18,137 FMA runs, 8.6 M image checks, 2.4 M migrations, 0 bad |
 | sustained, 10 min: `image 10 600` and `fma 10 600` | 43.1 M image checks, 190,548 FMA runs, 16.2 M migrations, 0 bad. CPUs 0, 2 and 6 powered down 634,313 times during the run |
 
-Not measured: other SoCs; suspend (`s2idle` goes through the same `cpu_pm`
-path); a machine with a display session doing AMX work; a real kexec or
+Not measured: SoCs other than these two; suspend (`s2idle` goes through the
+same `cpu_pm` path); a machine with a display session doing AMX work; a real kexec or
 kdump (non-crash kexec needs every other CPU offline, which these CPUs
 cannot do, so it only works with `maxcpus=1`, where the caller's context is
 already saved by the switch).
 
 ## Limits
 
-- **Other SoCs:** only t6001 has been measured. The check is
-  `of_machine_is_compatible("apple,t6001")`.
+- **Other SoCs:** only t6001 and t8103 have been tested. The check is
+  `of_machine_is_compatible()` with `apple,t6001` or `apple,t8103`. The M1
+  Pro (t6000) and M1 Ultra (t6002) have the same cores but are refused until
+  someone runs the tests on them.
 - **CPU hotplug:** the offline callback clears a context, but these CPUs
   cannot be taken offline, so it has never run.
 - **ABI:** the signal record, `NT_ARM_APPLE_AMX` and their structures are

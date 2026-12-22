@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Tests for the kernel-managed Apple AMX context (patch 0100,
- * docs/apple-amx-context.md). Run on an M1 Max booted with apple_amx=on,
+ * docs/apple-amx-context.md). Run on an M1 or M1 Max booted with apple_amx=on,
  * except "denied", which also runs without it.
  *
  *   amx-ctx-test denied              SET once: prints DENIED (SIGILL, ESR) or ALLOWED

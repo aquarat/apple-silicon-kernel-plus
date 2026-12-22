@@ -442,7 +442,7 @@ requires a matching live bootloader DT. See [qualification and limitations](../.
   core dumps see it (`NT_ARM_APPLE_AMX`), KVM guests never run on a host
   context, and a CPU stopping for reboot, panic or kexec clears its own.
   Built in (`CONFIG_ARM64_APPLE_AMX=y`) but off unless the kernel is booted
-  with `apple_amx=on`, on an M1 Max only; without the parameter an AMX
+  with `apple_amx=on`, on an M1 or M1 Max only; without the parameter an AMX
   instruction gives `SIGILL`, as before. First in 7.3.8 `plus4`
   ([docs/apple-amx-context.md](../../docs/apple-amx-context.md)).
 
