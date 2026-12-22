@@ -1,4 +1,4 @@
-# Apple AMX for user tasks (opt-in, M1 Max, KVM off)
+# Apple AMX for user tasks (opt-in, M1 Max)
 
 Kernel patch `0100-arm64-apple-Opt-in-AMX-context-for-user-tasks-t6001-.patch`,
 first in 7.3.8 `plus4`. Tests: [tests/apple-amx-context](../tests/apple-amx-context/README.md).
@@ -7,9 +7,10 @@ first in 7.3.8 `plus4`. Tests: [tests/apple-amx-context](../tests/apple-amx-cont
 |---|---|
 | package | `kernel` (`CONFIG_ARM64_APPLE_AMX=y`, built in) |
 | default | **off**: without the parameter an AMX instruction gives `SIGILL`, as before, and nothing else changes |
-| switch | `apple_amx=on` **and** `kvm-arm.mode=none` on the kernel command line |
+| switch | `apple_amx=on` on the kernel command line; KVM may stay on |
 | hardware | M1 Max (t6001) only; the kernel refuses on every other SoC |
-| not handled | AMX state in signal frames, ptrace, core dumps; KVM; kexec |
+| covered | switches, exit, exec, fork, signal frames, ptrace, core dumps, KVM guests, CPUs stopping for reboot, panic or kexec |
+| not covered | other SoCs; CPU hotplug (these CPUs cannot go offline) |
 
 ## Why
 
@@ -39,6 +40,7 @@ stop running an AMX user must clear the context first.
 | `S3_4_C15_C1_4` (`AMX_CTL`), bit 63 | admits AMX instructions. The boot loader leaves `0x100`. The kernel runs at EL2 (VHE), and writes through this encoding; `AMX_CTL_EL2` reads back the same |
 | `S3_4_C15_C1_3` (`AMX_STATE`) | non-zero after `SET`, zero after `CLR` |
 | gate closed | an EL0 AMX instruction traps with ESR `0xfe000003` (EC `0x3f`) at its own PC |
+| KVM guest at EL1 | reading or writing `AMX_CTL` or `AMX_STATE` gives the guest an undefined-instruction exception (KVM traps the implementation-defined registers). An AMX instruction, with or without `SET` first, traps **inside the guest** with ESR `0xfe000003`; nothing is stored. So a guest cannot open a gate or create a context, on the default kernel as well as with this patch |
 
 The kernel itself can run AMX at EL2 with the gate open, on kernel
 addresses. The operand takes the address in bits 55:0, so the top byte of a
@@ -69,6 +71,33 @@ known before this patch, and its self-test showed it (below).
 - **fork and threads.** A fork child gets its own copy of the parent's
   context, live or saved. A new thread (`CLONE_VM`) starts without one, as
   with SME's ZA. Kernel threads and io_uring workers never get one.
+- **Signals.** If the interrupted code has a live context, delivery saves it
+  into the frame as an `apple_amx_context` record (magic `APPLE_AMX_MAGIC`,
+  `0x414d5830`, 5,152 bytes, always in the `extra_context` area), and the
+  handler starts with no context, as with SME's ZA. At `sigreturn` the record
+  becomes the task's context again; a handler may change it. Without a record
+  the handler's own context is discarded, so a frame built by hand without
+  one leaves no live context (with ZA a missing record changes nothing).
+  Once the feature is on, `AT_MINSIGSTKSZ` includes the record: 6,384 bytes
+  on the M1 Max.
+- **ptrace and core dumps.** The regset `NT_ARM_APPLE_AMX` (`0x4a0`) is a
+  `struct apple_amx_state`: `flags` (bit 0 = live), three reserved words,
+  then the 80 rows in the order X0-X7, Y0-Y7, Z0-Z63. `PTRACE_GETREGSET`
+  reads a stopped task's context, `PTRACE_SETREGSET` replaces it. A core
+  dump has the note only if the task's context was live; the dumping thread
+  saves its own first. The record, the note type and the structures are
+  defined in this kernel's uapi headers and are not upstream ABI.
+- **KVM.** Just before a vCPU enters the guest, with interrupts off, the
+  vCPU thread's own context is saved and cleared and the gate closed, so the
+  guest never runs on the host's gate or rows; the thread's next AMX
+  instruction in user space brings the context back. After each guest exit
+  the kernel checks that no context is live and the gate is closed, clears
+  them if not, and counts it (`guest_live`, never seen).
+- **CPUs that stop for good.** The stop IPI for reboot and panic, the crash
+  stop before kdump, and the CPU that jumps to a kexec kernel all clear
+  their context and close the gate first, because the next kernel may idle
+  the core. The task that calls kexec has already been switched out and
+  saved by then; this is for cores stopped in the middle of a task.
 - **Backstops,** for cases that should not happen:
   - a `cpu_pm` notifier refuses power-down while the gate is open or a
     context is live, and logs a warning;
@@ -77,62 +106,94 @@ known before this patch, and its self-test showed it (below).
     they never trap at EL2;
   - CPU online and offline callbacks check the same things. These M1 Max
     CPUs cannot be taken offline, so this only runs at boot.
-- **KVM must be off,** because a guest would run on the host's gate and
-  context. The kernel refuses `apple_amx=on` unless `kvm-arm.mode=none`, and
-  says so in the log:
 
-  ```
-  apple-amx: enabled for user tasks (t6001, VHE, KVM off); experimental
-  apple-amx: not enabled: KVM must be off (kvm-arm.mode=none)
-  ```
+The kernel says, at boot:
+
+```
+apple-amx: enabled for user tasks (t6001, VHE); experimental
+```
 
 There is no HWCAP. A program finds out by trying: `SIGILL` means off.
 
 `/sys/kernel/debug/apple_amx/stats` counts the following:
 - first uses, restores, saves, discards;
+- contexts carried through signal frames, and saved before guest entry;
+- contexts cleared by a stopping CPU;
 - refused power-downs and offline clean-ups;
-- owner inconsistencies and allocation failures.
+- owner inconsistencies, allocation failures, and contexts found after a guest.
 
 The last three groups must stay at zero.
 
 `/sys/kernel/debug/apple_amx/selftest` runs the kernel's own `SET`, loads,
-stores and `CLR` on the writer's core, 16 patterns. Write it as root,
-pinned with `taskset`.
+stores and `CLR` on the writer's core, 16 patterns, then times 1,000
+restores and saves. Write it as root, pinned with `taskset`.
 
 ## Measurements
 
-14-inch MacBook Pro, M1 Max (J314c, t6001). Kernel `7.3.8-900.asahiwip.plus3amx1`, which is
-7.3.8 `plus3` plus this patch (byte-identical to `plus4`'s 0100). Two guarded
-one-shot boots on 22 December 2026, each with a dead-man timer and the
-hardware watchdog armed.
+14-inch MacBook Pro, M1 Max (J314c, t6001), on 22 December 2026, each boot a
+guarded one-shot trial with a dead-man timer and the hardware watchdog armed.
+
+### Lab kernel `plus3amx2` (7.3.8 `plus3` plus this patch; its 0100 is byte-identical to `plus4`'s), `apple_amx=on`, KVM on
+
+| test | result |
+|---|---|
+| boot | enabled, `/dev/kvm` present |
+| kernel self-test, CPUs 0 (E), 2 and 6 (both P clusters) | pass |
+| `fork 50`, `exec`, `kill 100`, `idle 100 20` on CPUs 0, 2 and 6 | pass; 907 power-downs with a live context just saved |
+| `image 10 30`, `fma 10 30` | 2.0 M image checks, 9,107 FMA runs, 0 bad |
+| `signal 30` | 200,003 timer signals at random points of an AMX loop, each handler using AMX itself, half of them leaving their own context live: 115 M image checks, 0 bad; every record matched; a rewritten record became the context |
+| `ptrace` | `GETREGSET` shows the live image, `SETREGSET` replaces it, a task without AMX reads flags 0 |
+| core dump | `systemd-coredump` core of a SIGABRT with a live context has one `NT_ARM_APPLE_AMX` note with the right image |
+| `amx-kvm-test probe` (also on the default 7.1.13 kernel) | see "KVM guest at EL1" above |
+| `amx-kvm-test hostlive` on CPUs 0, 2 and 6 | the VMM thread's live context is intact after the guest ran; the guest's stores never contain its rows |
+| 60 s: 29,640 `hostlive` VMs on CPUs 0-8 while `image 6 60` and `fma 4 60` run | 0 failures, 0 bad images |
+| sustained, 10 min: `image 6 600`, `fma 4 600`, `signal 600` and a loop of `hostlive` VMs and `fork 2` | 18.7 M image checks, 55,205 FMA runs, 3.8 M signals with 1.85 G checks, 283,795 VM and fork runs: 0 bad, 0 failed. 16.7 M saves, 3.8 M signal records, 283,175 saves before guest entry |
+| warnings | none from this patch: `idle_refused`, `offline_live`, `bad_owner`, `alloc_fail`, `guest_live` all 0. Boot showed the known `iommu.c:656` and a deferred-probe `core.c:1510` (device links) warning, neither in AMX code |
+
+### Cost and speed (same boot)
+
+| measurement | P core (CPU 2) | E core (CPU 0) |
+|---|---|---|
+| kernel restore: `SET` and 80 row loads (self-test, mean of 1,000) | 259 ns | 363 ns |
+| kernel save: 80 row stores, `DSB SY`, `CLR`, `DSB SY` | 106 ns | 177 ns |
+| `switch`: pipe round trip between two threads on one CPU, without / with live contexts used after every switch | 2.10 / 3.28 µs | 4.49 / 6.08 µs |
+| extra cost per switch (save, trap, restore) | 0.59 µs | 0.79 µs |
+| `peak`: AMX FMA32, four independent 16x16 fp32 accumulators | 1,360-1,373 GFLOP/s | 260 GFLOP/s |
+| `peak`: NEON FMLA, 16 registers, fp32 | 94-95 GFLOP/s | 32.5 GFLOP/s |
+| whole-machine power during each 20 s run (SMC "Total System Power"; idle measured at 4.3 and 6.3 W) | AMX 11.0 W, NEON 9.6 W | AMX 5.0 W, NEON 4.6 W |
+
+On a P core AMX does about 14 times the fp32 multiply-adds of NEON for a
+little more power, so roughly ten times the work per joule. The E core
+differences are within the drift of the idle baseline, so only its rates
+count. Switches cost only tasks that use AMX after being switched in;
+other switches cost one per-CPU load.
+
+### First lab kernel `plus3amx1` (no signal, ptrace or KVM support), `kvm-arm.mode=none`
 
 | test | result |
 |---|---|
 | default 7.1.13 kernel, `amx-ctx-test denied` | `SIGILL`, ESR `0xfe000003` |
-| this kernel, `apple_amx=on`, KVM on | "not enabled: KVM must be off"; `SET` still `SIGILL`, ESR `0xfe000003` |
-| this kernel, `apple_amx=on kvm-arm.mode=none` | enabled, `/dev/kvm` absent, `SET` allowed |
-| kernel self-test, CPUs 0-9 (2 E, 8 P, both P clusters) | 10 of 10 pass: the kernel's EL2 save and restore with kernel addresses works |
-| `fork 50`, `exec` | pass |
-| `idle 200 20` on CPU 2 (P), 0 (E), 6 (other P cluster): live context, then 20 ms sleep, 600 rounds | 1,747 power-downs, 0 bad images, 0 refused power-downs. **Before this patch, the same situation crashed the machine the first time** |
-| `kill 300`: children die with a live context, by SIGKILL, SIGILL (undefined instruction, the 13 December sequence) and SIGSEGV, each followed by 20 ms idle | 300 of 300, no crash |
-| `fma 10 60`: 256 FMA32 steps with a yield, sleep, spin or migration between steps, compared with an undisturbed run | 18,137 runs, 771,646 migrations, 0 differ |
-| `image 20 60` (20 threads on 10 CPUs) | 8.6 M full-image checks, 1.6 M migrations, 0 bad |
-| sustained, 10 min: `image 10 600` and `fma 10 600` together | 43.1 M image checks, 190,548 FMA runs, 16.2 M migrations, 36.9 M saves and restores (43.6 M over the whole boot), 0 bad. CPUs 0, 2 and 6 powered down 171,092, 222,449 and 240,772 times during the run |
-| warnings | none from this patch. `refused`, `bad_owner` and `offline_live` all 0. The only WARNING was the known `iommu.c:656` at probe |
+| kernel self-test, CPUs 0-9 (2 E, 8 P, both P clusters) | 10 of 10 pass |
+| `idle 200 20` on CPUs 2, 0 and 6: live context, then 20 ms sleep, 600 rounds | 1,747 power-downs, 0 bad images, 0 refused power-downs. **Before this patch, the same situation crashed the machine the first time** |
+| `kill 300` (SIGKILL, SIGILL, SIGSEGV with a live context, then 20 ms idle) | 300 of 300, no crash |
+| `fma 10 60`, `image 20 60` | 18,137 FMA runs, 8.6 M image checks, 2.4 M migrations, 0 bad |
+| sustained, 10 min: `image 10 600` and `fma 10 600` | 43.1 M image checks, 190,548 FMA runs, 16.2 M migrations, 0 bad. CPUs 0, 2 and 6 powered down 634,313 times during the run |
 
-Not measured: the time a save and restore takes; AMX throughput or energy
-against NEON; other SoCs; E cores under sustained load with other P-core
-work; suspend (`s2idle` goes through the same `cpu_pm` path); a machine
-with a display session doing AMX work.
+Not measured: other SoCs; suspend (`s2idle` goes through the same `cpu_pm`
+path); a machine with a display session doing AMX work; a real kexec or
+kdump (non-crash kexec needs every other CPU offline, which these CPUs
+cannot do, so it only works with `maxcpus=1`, where the caller's context is
+already saved by the switch).
 
 ## Limits
 
-- **Signals.** The handler runs on the interrupted code's live context.
-  A handler that uses AMX corrupts it, and nothing saves AMX state in the
-  signal frame.
-- **ptrace and core dumps** don't show AMX state.
-- **kexec** is not supported: CPUs stopped by IPI keep their context, and
-  the next kernel could idle them.
-- **KVM** cannot be on at the same time.
 - **Other SoCs:** only t6001 has been measured. The check is
   `of_machine_is_compatible("apple,t6001")`.
+- **CPU hotplug:** the offline callback clears a context, but these CPUs
+  cannot be taken offline, so it has never run.
+- **ABI:** the signal record, `NT_ARM_APPLE_AMX` and their structures are
+  this kernel's own. Debuggers and core-dump readers that don't know them
+  skip them.
+- **Signal stacks:** a program with a hand-sized alternate signal stack
+  smaller than `AT_MINSIGSTKSZ` (6,384 bytes here) gets `SIGSEGV` when a
+  signal arrives during AMX use.

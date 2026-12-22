@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Tests for the kernel-managed Apple AMX context (patch 0100,
- * docs/apple-amx-context.md). Run on an M1 Max booted with apple_amx=on and
- * kvm-arm.mode=none, except "denied", which also runs without them.
+ * docs/apple-amx-context.md). Run on an M1 Max booted with apple_amx=on,
+ * except "denied", which also runs without it.
  *
  *   amx-ctx-test denied              SET once: prints DENIED (SIGILL, ESR) or ALLOWED
  *   amx-ctx-test image T S           T threads for S seconds: full images survive
@@ -15,6 +15,14 @@
  *   amx-ctx-test fork N              fork copies a live context; a new thread starts
  *                                    without one
  *   amx-ctx-test exec                exec discards the context
+ *   amx-ctx-test signal S            signal frames carry a live context (record,
+ *                                    none, rewritten), then S seconds of timer
+ *                                    signals whose handler uses AMX too
+ *   amx-ctx-test ptrace              NT_ARM_APPLE_AMX reads and writes a stopped child
+ *   amx-ctx-test core-child          dies by SIGABRT with a live context
+ *   amx-ctx-test core-check FILE     its core file has the NT_ARM_APPLE_AMX note
+ *   amx-ctx-test switch CPU N        cost of a switch with live contexts (N round trips)
+ *   amx-ctx-test peak CPU S [amx|neon]  AMX FMA32 and/or NEON FMLA, GFLOP/s on one CPU
  *
  * Exit status 0 means pass. No output parsing needed beyond the last line.
  */
@@ -28,6 +36,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <elf.h>
+#include <sys/auxv.h>
+#include <sys/ptrace.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
@@ -542,6 +556,433 @@ static int t_exec(void)
 	return 2;
 }
 
+/* ---- signal frames, ptrace, core dumps ---- */
+
+#ifndef APPLE_AMX_MAGIC
+#define APPLE_AMX_MAGIC		0x414d5830
+#define APPLE_AMX_FLAG_LIVE	0x1
+struct apple_amx_state {
+	uint32_t flags;
+	uint32_t __reserved[3];
+	uint8_t rows[IMG];
+};
+struct apple_amx_context {
+	struct _aarch64_ctx head;
+	uint32_t __pad[2];
+	struct apple_amx_state state;
+};
+#endif
+#ifndef NT_ARM_APPLE_AMX
+#define NT_ARM_APPLE_AMX	0x4a0
+#endif
+
+/* The frame's AMX record, following extra_context, or NULL. */
+static struct apple_amx_context *find_amx(ucontext_t *uc)
+{
+	struct _aarch64_ctx *h = (struct _aarch64_ctx *)uc->uc_mcontext.__reserved;
+
+	while (h->magic) {
+		if (h->magic == APPLE_AMX_MAGIC)
+			return (struct apple_amx_context *)h;
+		if (h->magic == EXTRA_MAGIC) {
+			h = (struct _aarch64_ctx *)(uintptr_t)((struct extra_context *)h)->datap;
+			continue;
+		}
+		h = (struct _aarch64_ctx *)((char *)h + h->size);
+	}
+	return NULL;
+}
+
+static uint8_t *sig_main_img, *sig_h_img, *sig_h_tmp;
+static volatile int sig_stable;		/* main's image is fully loaded */
+static volatile unsigned long sig_n, sig_rec, sig_rec_bad, sig_norec_bad,
+	sig_h_bad, sig_size_bad;
+static const uint8_t *volatile sig_swap_to;	/* synchronous test: rewrite the record */
+
+static void on_amx_signal(int sig, siginfo_t *si, void *uc_)
+{
+	struct apple_amx_context *r = find_amx(uc_);
+	int stable = sig_stable;
+	unsigned long n = ++sig_n;
+
+	(void)sig;
+	(void)si;
+	if (r) {
+		sig_rec++;
+		if (r->head.size != sizeof(*r) || r->state.flags != APPLE_AMX_FLAG_LIVE)
+			sig_size_bad++;
+		if (stable && memcmp(r->state.rows, sig_main_img, IMG))
+			sig_rec_bad++;
+		if (sig_swap_to)
+			memcpy(r->state.rows, sig_swap_to, IMG);
+	} else if (stable) {
+		sig_norec_bad++;
+	}
+	/* The handler's own context; left live every other time. */
+	pattern(sig_h_img, n * 77 + 1);
+	amx_set();
+	load_image(sig_h_img);
+	save_image(sig_h_tmp);
+	if (memcmp(sig_h_img, sig_h_tmp, IMG))
+		sig_h_bad++;
+	if (n & 1)
+		amx_clr();
+}
+
+static int t_signal(double seconds)
+{
+	struct sigaction sa = { .sa_sigaction = on_amx_signal, .sa_flags = SA_SIGINFO | SA_RESTART };
+	struct itimerval it = { { 0, 150 }, { 0, 150 } };
+	uint8_t *tmp = buf(), *swap = buf();
+	unsigned long checks = 0, bad = 0, n0;
+	double end;
+	int fail = 0;
+
+	sig_main_img = buf();
+	sig_h_img = buf();
+	sig_h_tmp = buf();
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGALRM, &sa, NULL);
+	sigaction(SIGUSR1, &sa, NULL);
+
+	/* 1: no live context, no record. */
+	raise(SIGUSR1);
+	if (sig_rec) {
+		printf("signal: record without a live context\n");
+		fail = 1;
+	}
+
+	/* 2: a live context arrives intact; the handler's own does not leak back. */
+	pattern(sig_main_img, 0x5157);
+	amx_set();
+	load_image(sig_main_img);
+	sig_stable = 1;
+	n0 = sig_rec;
+	raise(SIGUSR1);
+	if (sig_rec != n0 + 1 || !check_now(sig_main_img)) {
+		printf("signal: live context not carried through a handler\n");
+		fail = 1;
+	}
+
+	/* 3: a handler that rewrites the record changes the context. */
+	pattern(swap, 0x5a5a);
+	sig_swap_to = swap;
+	raise(SIGUSR1);
+	sig_swap_to = NULL;
+	if (!check_now(swap)) {
+		uint8_t *h = buf();
+		int i, ms = 0, mp = 0, mh = 0;
+
+		memset(tmp, 0x3c, IMG);
+		save_image(tmp);
+		pattern(h, 3 * 77 + 1);
+		for (i = 0; i < IMG; i++) {
+			ms += tmp[i] == swap[i];
+			mp += tmp[i] == sig_main_img[i];
+			mh += tmp[i] == h[i];
+		}
+		printf("signal: rewritten record not restored (bytes matching: record %d, "
+		       "old image %d, handler's %d of %d)\n", ms, mp, mh, IMG);
+		fail = 1;
+	}
+	load_image(sig_main_img);
+
+	/* 4: timer signals at random points of an AMX loop. */
+	setitimer(ITIMER_REAL, &it, NULL);
+	end = now() + seconds;
+	while (now() < end) {
+		save_image(tmp);
+		checks++;
+		if (memcmp(tmp, sig_main_img, IMG))
+			bad++;
+	}
+	memset(&it, 0, sizeof(it));
+	setitimer(ITIMER_REAL, &it, NULL);
+	sig_stable = 0;
+	amx_clr();
+
+	printf("signal: %lu signals, %lu records, %lu checks: bad image %lu, "
+	       "bad record %lu, missing record %lu, bad header %lu, bad handler image %lu; "
+	       "AT_MINSIGSTKSZ %lu\n",
+	       sig_n, sig_rec, checks, bad, sig_rec_bad, sig_norec_bad, sig_size_bad,
+	       sig_h_bad, getauxval(AT_MINSIGSTKSZ));
+	if (bad || sig_rec_bad || sig_norec_bad || sig_size_bad || sig_h_bad || sig_n < 100)
+		fail = 1;
+	printf("%s\n", fail ? "FAIL" : "PASS");
+	return fail;
+}
+
+static int t_ptrace(void)
+{
+	struct apple_amx_state *st = aligned_alloc(16, sizeof(*st));
+	struct iovec iov = { st, sizeof(*st) };
+	uint8_t *p = buf(), *r = buf();
+	int status, fail = 0, k;
+	pid_t pid;
+
+	pattern(p, 0x7ace);
+	pattern(r, 0x7ace + 1);
+	for (k = 0; k < 2; k++) {
+		pid = fork();
+		if (pid == 0) {
+			ptrace(PTRACE_TRACEME, 0, NULL, NULL);
+			if (k == 1) {
+				/* Never used AMX: the regset reads empty. */
+				raise(SIGSTOP);
+				_exit(0);
+			}
+			amx_set();
+			load_image(p);
+			raise(SIGSTOP);
+			/* The tracer wrote r. */
+			_exit(check_now(r) ? 0 : 1);
+		}
+		waitpid(pid, &status, 0);
+		memset(st, 0xee, sizeof(*st));
+		iov.iov_len = sizeof(*st);
+		if (ptrace(PTRACE_GETREGSET, pid, (void *)NT_ARM_APPLE_AMX, &iov)) {
+			perror("PTRACE_GETREGSET");
+			fail = 1;
+		} else if (k == 0) {
+			if (iov.iov_len != sizeof(*st) || st->flags != APPLE_AMX_FLAG_LIVE ||
+			    memcmp(st->rows, p, IMG)) {
+				printf("ptrace: regset does not show the live context\n");
+				fail = 1;
+			}
+			memcpy(st->rows, r, IMG);
+			if (ptrace(PTRACE_SETREGSET, pid, (void *)NT_ARM_APPLE_AMX, &iov)) {
+				perror("PTRACE_SETREGSET");
+				fail = 1;
+			}
+		} else if (st->flags != 0) {
+			printf("ptrace: flags %u for a task without a context\n", st->flags);
+			fail = 1;
+		}
+		ptrace(PTRACE_CONT, pid, NULL, NULL);
+		waitpid(pid, &status, 0);
+		if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+			printf("ptrace: child %d status 0x%x\n", k, status);
+			fail = 1;
+		}
+	}
+	printf("ptrace: %s\n", fail ? "FAIL" : "PASS");
+	return fail;
+}
+
+/* Dies by SIGABRT with pattern 0xc0de live, for a core dump. */
+static int t_core_child(void)
+{
+	struct rlimit rl = { RLIM_INFINITY, RLIM_INFINITY };
+	uint8_t *p = buf();
+
+	setrlimit(RLIMIT_CORE, &rl);
+	pattern(p, 0xc0de);
+	amx_set();
+	load_image(p);
+	printf("core-child pid %d\n", getpid());
+	fflush(stdout);
+	abort();
+}
+
+/* Reads a core file and checks the NT_ARM_APPLE_AMX note. */
+static int t_core_check(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	uint8_t *p = buf(), *core;
+	Elf64_Ehdr *eh;
+	long len;
+	int i, found = 0, good = 0;
+
+	if (!f) {
+		perror(path);
+		return 2;
+	}
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	rewind(f);
+	core = malloc(len);
+	if (!core || fread(core, 1, len, f) != (size_t)len) {
+		perror("read");
+		return 2;
+	}
+	fclose(f);
+	pattern(p, 0xc0de);
+	eh = (Elf64_Ehdr *)core;
+	for (i = 0; i < eh->e_phnum; i++) {
+		Elf64_Phdr *ph = (Elf64_Phdr *)(core + eh->e_phoff + i * eh->e_phentsize);
+		uint8_t *q, *end;
+
+		if (ph->p_type != PT_NOTE)
+			continue;
+		q = core + ph->p_offset;
+		end = q + ph->p_filesz;
+		while (q + sizeof(Elf64_Nhdr) <= end) {
+			Elf64_Nhdr *nh = (Elf64_Nhdr *)q;
+			uint8_t *desc = q + sizeof(*nh) + ((nh->n_namesz + 3) & ~3U);
+
+			if (nh->n_type == NT_ARM_APPLE_AMX) {
+				struct apple_amx_state *st = (struct apple_amx_state *)desc;
+
+				found++;
+				if (nh->n_descsz == sizeof(*st) &&
+				    st->flags == APPLE_AMX_FLAG_LIVE && !memcmp(st->rows, p, IMG))
+					good++;
+			}
+			q = desc + ((nh->n_descsz + 3) & ~3U);
+		}
+	}
+	printf("core: %d AMX notes, %d with the live image\n", found, good);
+	printf("%s\n", found == 1 && good == 1 ? "PASS" : "FAIL");
+	return !(found == 1 && good == 1);
+}
+
+/* ---- benchmarks ---- */
+
+struct pp {
+	int cpu, amx, in, out;
+	long n;
+	uint8_t *img;
+};
+
+static void *pp_thread(void *arg)
+{
+	struct pp *t = arg;
+	char c = 0;
+	long i;
+
+	pin(t->cpu);
+	if (t->amx) {
+		amx_set();
+		load_image(t->img);
+	}
+	for (i = 0; i < t->n; i++) {
+		if (read(t->in, &c, 1) != 1 || write(t->out, &c, 1) != 1)
+			exit(2);
+		if (t->amx)
+			AMX_OP(LDX, (uint64_t)t->img);	/* use it, so it is restored */
+	}
+	if (t->amx)
+		amx_clr();
+	return NULL;
+}
+
+/*
+ * Two threads on one CPU pass a byte back and forth: two switches a round.
+ * With AMX each thread uses its live context after every switch, so each
+ * switch saves one context and restores the other (one trap).
+ */
+static double pingpong(int cpu, int amx, long n)
+{
+	int a[2], b[2];
+	struct pp x, y;
+	pthread_t th;
+	char c = 1;
+	double t0, t;
+	long i;
+
+	if (pipe(a) || pipe(b))
+		exit(2);
+	x = (struct pp){ cpu, amx, a[0], b[1], n, buf() };
+	y = (struct pp){ cpu, amx, b[0], a[1], n, buf() };
+	pattern(x.img, 1);
+	pattern(y.img, 2);
+	pthread_create(&th, NULL, pp_thread, &x);
+	pin(cpu);
+	if (amx) {
+		amx_set();
+		load_image(y.img);
+	}
+	t0 = now();
+	for (i = 0; i < n; i++) {
+		if (write(a[1], &c, 1) != 1 || read(b[0], &c, 1) != 1)
+			exit(2);
+		if (amx)
+			AMX_OP(LDX, (uint64_t)y.img);
+	}
+	t = now() - t0;
+	if (amx)
+		amx_clr();
+	pthread_join(th, NULL);
+	close(a[0]); close(a[1]); close(b[0]); close(b[1]);
+	return t / n * 1e9;
+}
+
+static int t_switch(int cpu, long n)
+{
+	double plain, amx;
+	int k;
+
+	for (k = 0; k < 3; k++) {
+		plain = pingpong(cpu, 0, n);
+		amx = pingpong(cpu, 1, n);
+		printf("switch cpu %d: round trip %.0f ns without AMX, %.0f ns with; "
+		       "%.0f ns more per switch\n", cpu, plain, amx, (amx - plain) / 2);
+	}
+	return 0;
+}
+
+/* Peak multiply-add rate of one core: AMX FMA32 and/or NEON FMLA (fp32). */
+static int t_peak(int cpu, double seconds, const char *which)
+{
+	uint8_t *z = buf();
+	unsigned long it = 0, k;
+	double t0, t;
+	int amx = strcmp(which, "neon") != 0, neon = strcmp(which, "amx") != 0;
+
+	pin(cpu);
+	if (!amx)
+		goto do_neon;
+	memset(z, 0, IMG);
+	amx_set();
+	load_image(z);
+	t0 = now();
+	do {
+		for (k = 0; k < 1000; k++) {
+			/* Four independent 16x16 accumulators: Z rows 0-3 mod 4. */
+			AMX_OP(FMA32, 0ULL << 20);
+			AMX_OP(FMA32, 1ULL << 20);
+			AMX_OP(FMA32, 2ULL << 20);
+			AMX_OP(FMA32, 3ULL << 20);
+			AMX_OP(FMA32, 0ULL << 20);
+			AMX_OP(FMA32, 1ULL << 20);
+			AMX_OP(FMA32, 2ULL << 20);
+			AMX_OP(FMA32, 3ULL << 20);
+		}
+		save_image(z);	/* wait for the unit */
+		it++;
+		t = now() - t0;
+	} while (t < seconds);
+	amx_clr();
+	printf("peak cpu %d: AMX FMA32 %.1f GFLOP/s over %.1f s\n", cpu, it * 8000.0 * 512 / t / 1e9, t);
+	if (!neon)
+		return 0;
+do_neon:
+
+	it = 0;
+	t0 = now();
+	do {
+		__asm__ volatile(
+			"fmov v16.4s, #1.0\n fmov v17.4s, #0.5\n"
+			"mov x9, #1000\n"
+			"1:\n"
+			"fmla v0.4s, v16.4s, v17.4s\n fmla v1.4s, v16.4s, v17.4s\n"
+			"fmla v2.4s, v16.4s, v17.4s\n fmla v3.4s, v16.4s, v17.4s\n"
+			"fmla v4.4s, v16.4s, v17.4s\n fmla v5.4s, v16.4s, v17.4s\n"
+			"fmla v6.4s, v16.4s, v17.4s\n fmla v7.4s, v16.4s, v17.4s\n"
+			"fmla v8.4s, v16.4s, v17.4s\n fmla v9.4s, v16.4s, v17.4s\n"
+			"fmla v10.4s, v16.4s, v17.4s\n fmla v11.4s, v16.4s, v17.4s\n"
+			"fmla v12.4s, v16.4s, v17.4s\n fmla v13.4s, v16.4s, v17.4s\n"
+			"fmla v14.4s, v16.4s, v17.4s\n fmla v15.4s, v16.4s, v17.4s\n"
+			"subs x9, x9, #1\n b.ne 1b\n"
+			: : : "x9", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8",
+			  "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "cc");
+		it++;
+		t = now() - t0;
+	} while (t < seconds);
+	printf("peak cpu %d: NEON FMLA %.1f GFLOP/s over %.1f s\n", cpu, it * 16000.0 * 8 / t / 1e9, t);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *m = argc > 1 ? argv[1] : "";
@@ -564,6 +1005,18 @@ int main(int argc, char **argv)
 		return t_exec();
 	if (!strcmp(m, "exec-child"))
 		return t_exec_child();
+	if (!strcmp(m, "signal") && argc == 3)
+		return t_signal(atof(argv[2]));
+	if (!strcmp(m, "ptrace"))
+		return t_ptrace();
+	if (!strcmp(m, "core-child"))
+		return t_core_child();
+	if (!strcmp(m, "core-check") && argc == 3)
+		return t_core_check(argv[2]);
+	if (!strcmp(m, "switch") && argc == 4)
+		return t_switch(atoi(argv[2]), atol(argv[3]));
+	if (!strcmp(m, "peak") && (argc == 4 || argc == 5))
+		return t_peak(atoi(argv[2]), atof(argv[3]), argc == 5 ? argv[4] : "both");
 	fprintf(stderr, "usage: see the comment at the top of %s\n", __FILE__);
 	return 2;
 }

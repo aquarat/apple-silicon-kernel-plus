@@ -438,10 +438,12 @@ requires a matching live bootloader DT. See [qualification and limitations](../.
   closes the gate, because a core that powers down with a live context
   crashes the machine. exec and exit clear it before the address space goes.
   A `cpu_pm` notifier refuses power-down if a context is ever left live.
+  Signal frames carry a live context (`APPLE_AMX_MAGIC` record), ptrace and
+  core dumps see it (`NT_ARM_APPLE_AMX`), KVM guests never run on a host
+  context, and a CPU stopping for reboot, panic or kexec clears its own.
   Built in (`CONFIG_ARM64_APPLE_AMX=y`) but off unless the kernel is booted
-  with `apple_amx=on` and `kvm-arm.mode=none`, on an M1 Max only; without
-  the parameter an AMX instruction gives `SIGILL`, as before. No AMX state in
-  signal frames, ptrace or core dumps. First in 7.3.8 `plus4`
+  with `apple_amx=on`, on an M1 Max only; without the parameter an AMX
+  instruction gives `SIGILL`, as before. First in 7.3.8 `plus4`
   ([docs/apple-amx-context.md](../../docs/apple-amx-context.md)).
 
 ## Thunderbolt in this kernel
